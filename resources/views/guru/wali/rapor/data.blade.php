@@ -43,6 +43,11 @@
                 name="tahun_ajaran_id"
                 value="{{ $year->id }}">
 
+            @if ($promotionOnly)
+                <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                    Penempatan siswa hanya mencakup sebagian periode. Data agregat rapor tidak tersedia untuk diubah, tetapi wali kelas yang bertugas saat ini tetap dapat mencatat keputusan kenaikan kelas.
+                </div>
+            @else
             <div class="grid gap-4">
                 <div>
                     <h2 class="text-lg font-bold text-[#102d4b]">
@@ -275,6 +280,8 @@
                 </div>
             </div>
 
+            @endif
+
             @if ($year->semester === 'Genap')
                 <div class="grid gap-4 border-t border-slate-200 pt-6">
                     <div>
@@ -434,7 +441,7 @@
             <div class="flex justify-end border-t border-slate-200 pt-6">
                 <button type="submit"
                     class="rk-button rk-button-primary">
-                    Simpan Data Rapor
+                    {{ $promotionOnly ? 'Simpan Keputusan' : 'Simpan Data Rapor' }}
                 </button>
             </div>
         </form>

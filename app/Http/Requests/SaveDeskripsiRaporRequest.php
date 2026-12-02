@@ -2,8 +2,6 @@
 
 namespace App\Http\Requests;
 
-use App\Models\Pengampu;
-use App\Models\Siswa;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -15,15 +13,7 @@ class SaveDeskripsiRaporRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        $student = $this->route('siswa');
-        $assignment = $this->route('pengampu');
-        $guru = $this->user()?->guru;
-
-        return $student instanceof Siswa
-            && $assignment instanceof Pengampu
-            && $guru !== null
-            && $student->kelas_id === $assignment->kelas_id
-            && $guru->kelasWali()->whereKey($student->kelas_id)->exists();
+        return $this->user()?->guru()->exists() ?? false;
     }
 
     /**

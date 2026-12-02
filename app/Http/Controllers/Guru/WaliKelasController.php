@@ -9,6 +9,7 @@ use App\Models\IdentitasSekolah;
 use App\Models\Siswa;
 use App\Models\TahunAjaran;
 use App\Services\GuruDashboardService;
+use App\Services\HomeroomAuthorizationService;
 use App\Services\WaliKelasService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,13 +22,14 @@ class WaliKelasController extends Controller
     public function __construct(
         private WaliKelasService $waliKelasService,
         private GuruDashboardService $dashboardService,
+        private HomeroomAuthorizationService $homeroomAuthorization,
     ) {}
 
     public function students(Request $request): View
     {
         $data = $this->viewData($request);
         $search = Str::lower($request->string('q')->trim()->toString());
-        $rows = $data['studentRows']
+        $rows = $data['studentDirectoryRows']
             ->when($search !== '', fn ($items) => $items->filter(function (array $row) use ($search): bool {
                 $student = $row['student'];
 
@@ -81,10 +83,11 @@ class WaliKelasController extends Controller
 
     public function report(Request $request, Siswa $siswa): View
     {
+        $this->authorizeCurrentStudent($request, $siswa);
         $data = $this->viewData($request, $siswa->kelas_id);
         $studentRow = $data['studentRows']->firstWhere('student.id', $siswa->id);
 
-        if ($studentRow === null) {
+        if ($studentRow === null || ! $data['selectedSchoolYear']?->aktif) {
             abort(404);
         }
 
@@ -96,10 +99,11 @@ class WaliKelasController extends Controller
         $printOptions = $request->validate([
             'format' => ['sometimes', 'string', 'in:lengkap,isi'],
         ]);
+        $this->authorizeCurrentStudent($request, $siswa);
         $data = $this->viewData($request, $siswa->kelas_id);
         $studentRow = $data['studentRows']->firstWhere('student.id', $siswa->id);
 
-        if ($studentRow === null) {
+        if ($studentRow === null || ! $data['selectedSchoolYear']?->aktif) {
             abort(404);
         }
 
@@ -128,6 +132,17 @@ class WaliKelasController extends Controller
         return view('guru.wali.profil.show', $this->viewData($request));
     }
 
+    private function authorizeCurrentStudent(Request $request, Siswa $student): void
+    {
+        $class = $student->kelas;
+
+        abort_unless(
+            $class !== null && $this->homeroomAuthorization
+                ->forCurrentPeriodReportStudentManagement($request->user(), $class, $student)->canManage,
+            404,
+        );
+    }
+
     /** @return array<string, mixed> */
     private function viewData(Request $request, ?int $forcedClassId = null): array
     {
@@ -138,8 +153,9 @@ class WaliKelasController extends Controller
             'user' => $user,
             'guru' => $guru,
             'workspace' => 'wali',
-            ...$this->waliKelasService->workspace(
+            ...$this->waliKelasService->currentWorkspace(
                 $guru,
+                $user,
                 $forcedClassId ?? ($request->integer('kelas_id') ?: null),
                 $request->integer('tahun_ajaran_id') ?: null,
             ),

@@ -2,6 +2,8 @@
     $workspace = $workspace ?? 'mapel';
     $canAccessMapel = $canAccessMapel ?? false;
     $canAccessWaliKelas = $canAccessWaliKelas ?? false;
+    $canAccessWaliReportRoutes = $canAccessWaliReportRoutes ?? false;
+    $canAccessWaliHistory = $canAccessWaliHistory ?? false;
     $isWaliWorkspace = $workspace === 'wali';
     $dashboardRoute = $isWaliWorkspace ? route('guru.wali.dashboard') : route('guru.dashboard');
     $activeNavClass = 'border-l-2 border-emerald-300 bg-emerald-500/15 px-[10px] text-emerald-100 ring-1 ring-inset ring-emerald-400/20';
@@ -46,19 +48,14 @@
                     <a href="{{ $dashboardRoute }}" class="mt-2 flex min-h-11 items-center gap-3 rounded-xl border-l-2 px-[10px] py-2.5 text-sm font-semibold transition focus-visible:ring-2 focus-visible:ring-emerald-300 {{ request()->routeIs($isWaliWorkspace ? 'guru.wali.dashboard' : 'guru.dashboard', 'guru.mapel.dashboard') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs($isWaliWorkspace ? 'guru.wali.dashboard' : 'guru.dashboard', 'guru.mapel.dashboard')) aria-current="page" @endif>
                     <x-nav-icon name="dashboard" /> Dashboard
                 </a>
-                @if ($isWaliWorkspace)
+                @if ($isWaliWorkspace && $canAccessWaliKelas)
                     <p class="mt-7 px-3 text-[0.65rem] font-extrabold tracking-[0.16em] text-slate-500">KELAS</p>
                     <a href="{{ route('guru.wali.siswa.index') }}" class="mt-2 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.siswa.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.wali.siswa.*')) aria-current="page" @endif><x-nav-icon name="siswa" /> Siswa Kelas</a>
                     <a href="{{ route('guru.wali.perkembangan.index') }}" class="mt-1 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.perkembangan.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.wali.perkembangan.*')) aria-current="page" @endif><x-nav-icon name="chart" /> Perkembangan</a>
                     <a href="{{ route('guru.wali.perhatian.index') }}" class="mt-1 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.perhatian.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.wali.perhatian.*')) aria-current="page" @endif><x-nav-icon name="attention" /> Siswa Perlu Perhatian</a>
-
-                    <p class="mt-7 px-3 text-[0.65rem] font-extrabold tracking-[0.16em] text-slate-500">RAPOR</p>
-                    <a href="{{ route('guru.wali.deskripsi.index') }}" class="mt-2 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.deskripsi.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.wali.deskripsi.*')) aria-current="page" @endif><x-nav-icon name="description" /> Deskripsi Rapor</a>
-                    <a href="{{ route('guru.wali.rapor.index') }}" class="mt-1 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.rapor.index', 'guru.wali.rapor.show') ? $activeNavClass : $inactiveNavClass }}" data-report-data-nav data-nav-active="{{ $activeNavClass }}" data-nav-inactive="{{ $inactiveNavClass }}" data-nav-default-active="{{ request()->routeIs('guru.wali.rapor.index', 'guru.wali.rapor.show') ? 'true' : 'false' }}" @if (request()->routeIs('guru.wali.rapor.index', 'guru.wali.rapor.show')) aria-current="page" @endif><x-nav-icon name="rekap" /> Data Rapor</a>
-                    <a href="{{ route('guru.wali.rapor.index') }}#siap-cetak" class="mt-1 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.rapor.print') ? $activeNavClass : $inactiveNavClass }}" data-report-ready-nav data-nav-active="{{ $activeNavClass }}" data-nav-inactive="{{ $inactiveNavClass }}" data-nav-default-active="{{ request()->routeIs('guru.wali.rapor.print') ? 'true' : 'false' }}" @if (request()->routeIs('guru.wali.rapor.print')) aria-current="page" @endif><x-nav-icon name="printer" /> Rapor Siap Dicetak</a>
-
-                    <p class="mt-7 px-3 text-[0.65rem] font-extrabold tracking-[0.16em] text-slate-500">AKUN</p>
-                    <a href="{{ route('guru.wali.profil.show') }}" class="mt-2 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.profil.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.wali.profil.*')) aria-current="page" @endif><x-nav-icon name="profile" /> Profil</a>
+                @elseif ($isWaliWorkspace)
+                    <p class="mt-6 rounded-xl bg-white/[0.05] p-3 text-sm leading-6 text-slate-300">Tidak ada penugasan wali kelas aktif. Akses guru mata pelajaran tetap tersedia sesuai penugasan.</p>
+                    <a href="{{ route('guru.dashboard') }}" class="mt-2 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ $inactiveNavClass }}">Kembali ke Dashboard Guru</a>
                 @else
                     <p class="mt-7 px-3 text-[0.65rem] font-extrabold tracking-[0.16em] text-slate-500">PEMBELAJARAN</p>
                     <a href="{{ route('guru.kelas-mapel.index') }}" class="mt-2 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.kelas-mapel.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.kelas-mapel.*')) aria-current="page" @endif><x-nav-icon name="mapel" /> Kelas & Mata Pelajaran</a>
@@ -69,6 +66,21 @@
                     <a href="{{ route('guru.analisis.index') }}" class="mt-2 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.analisis.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.analisis.*')) aria-current="page" @endif><x-nav-icon name="chart" /> Analisis Nilai</a>
                     <a href="{{ route('guru.perhatian.index') }}" class="mt-1 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.perhatian.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.perhatian.*')) aria-current="page" @endif><x-nav-icon name="attention" /> Siswa Perlu Perhatian</a>
                     <a href="{{ route('guru.rekap-nilai.index') }}" class="mt-1 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.rekap-nilai.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.rekap-nilai.*')) aria-current="page" @endif><x-nav-icon name="rekap" /> Rekap Nilai</a>
+                @endif
+
+                @if ($canAccessWaliHistory)
+                    <p class="mt-7 px-3 text-[0.65rem] font-extrabold tracking-[0.16em] text-slate-500">RIWAYAT</p>
+                    <a href="{{ route('guru.wali.riwayat.index') }}" class="mt-2 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.riwayat.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.wali.riwayat.*')) aria-current="page" @endif><x-nav-icon name="calendar" /> Riwayat Wali Kelas</a>
+                @endif
+
+                @if ($isWaliWorkspace && $canAccessWaliReportRoutes)
+                    <p class="mt-7 px-3 text-[0.65rem] font-extrabold tracking-[0.16em] text-slate-500">RAPOR</p>
+                    <a href="{{ route('guru.wali.deskripsi.index') }}" class="mt-2 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.deskripsi.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.wali.deskripsi.*')) aria-current="page" @endif><x-nav-icon name="description" /> Deskripsi Rapor</a>
+                    <a href="{{ route('guru.wali.rapor.index') }}" class="mt-1 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.rapor.index', 'guru.wali.rapor.show') ? $activeNavClass : $inactiveNavClass }}" data-report-data-nav data-nav-active="{{ $activeNavClass }}" data-nav-inactive="{{ $inactiveNavClass }}" data-nav-default-active="{{ request()->routeIs('guru.wali.rapor.index', 'guru.wali.rapor.show') ? 'true' : 'false' }}" @if (request()->routeIs('guru.wali.rapor.index', 'guru.wali.rapor.show')) aria-current="page" @endif><x-nav-icon name="rekap" /> Data Rapor</a>
+                    <a href="{{ route('guru.wali.rapor.index') }}#siap-cetak" class="mt-1 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.rapor.print') ? $activeNavClass : $inactiveNavClass }}" data-report-ready-nav data-nav-active="{{ $activeNavClass }}" data-nav-inactive="{{ $inactiveNavClass }}" data-nav-default-active="{{ request()->routeIs('guru.wali.rapor.print') ? 'true' : 'false' }}" @if (request()->routeIs('guru.wali.rapor.print')) aria-current="page" @endif><x-nav-icon name="printer" /> Rapor Siap Dicetak</a>
+
+                    <p class="mt-7 px-3 text-[0.65rem] font-extrabold tracking-[0.16em] text-slate-500">AKUN</p>
+                    <a href="{{ route('guru.wali.profil.show') }}" class="mt-2 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.profil.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.wali.profil.*')) aria-current="page" @endif><x-nav-icon name="profile" /> Profil</a>
                 @endif
             </nav>
 

@@ -3,6 +3,9 @@
 namespace Tests\Feature\Admin;
 
 use App\Models\Guru;
+use App\Models\Kelas;
+use App\Models\RiwayatWaliKelas;
+use App\Models\TahunAjaran;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -413,6 +416,32 @@ class GuruControllerTest extends TestCase
             ->assertSessionHas('error', 'Guru tidak dapat dihapus karena masih digunakan pada data lain.');
         $this->assertModelExists($guru);
         $this->assertModelExists($guruUser);
+    }
+
+    public function test_guru_referenced_by_homeroom_history_cannot_be_deleted(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $guruUser = User::factory()->guru()->create();
+        $guru = Guru::factory()->for($guruUser)->create();
+        $kelas = Kelas::factory()->create();
+        $year = TahunAjaran::factory()->create();
+        RiwayatWaliKelas::query()->create([
+            'kelas_id' => $kelas->id,
+            'guru_id' => $guru->id,
+            'tahun_ajaran_id' => $year->id,
+            'mulai_pada' => '2026-07-01',
+            'dicatat_oleh' => $admin->id,
+            'alasan' => 'Penugasan terdahulu.',
+            'referensi_bukti' => 'SK-GURU-RESTRICT',
+        ]);
+
+        $this->actingAs($admin)->delete(route('admin.guru.destroy', $guru))
+            ->assertRedirectToRoute('admin.guru.index')
+            ->assertSessionHas('error', 'Guru tidak dapat dihapus karena masih digunakan pada data lain.');
+
+        $this->assertModelExists($guru);
+        $this->assertModelExists($guruUser);
+        $this->assertDatabaseHas('riwayat_wali_kelas', ['guru_id' => $guru->id]);
     }
 
     public function test_guru_list_escapes_user_data(): void

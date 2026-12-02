@@ -1,7 +1,7 @@
 <?php
 
+use App\Http\Middleware\EnsureGuruHasCurrentHomeroomWorkspace;
 use App\Http\Middleware\EnsureGuruHasMapelWorkspace;
-use App\Http\Middleware\EnsureGuruHasWaliKelasWorkspace;
 use App\Http\Middleware\EnsureUserIsAdmin;
 use App\Http\Middleware\EnsureUserIsGuru;
 use Illuminate\Foundation\Application;
@@ -27,7 +27,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'admin' => EnsureUserIsAdmin::class,
             'guru' => EnsureUserIsGuru::class,
             'guru.mapel' => EnsureGuruHasMapelWorkspace::class,
-            'guru.wali' => EnsureGuruHasWaliKelasWorkspace::class,
+            'guru.wali.current' => EnsureGuruHasCurrentHomeroomWorkspace::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

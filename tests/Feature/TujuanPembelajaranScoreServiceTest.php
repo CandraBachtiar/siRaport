@@ -22,6 +22,20 @@ class TujuanPembelajaranScoreServiceTest extends TestCase
         $this->createAdminTestSchema();
     }
 
+    public function test_factory_generates_unique_order_per_assignment_and_preserves_explicit_order(): void
+    {
+        $assignment = Pengampu::factory()->create();
+        $first = TujuanPembelajaran::factory()->for($assignment)->create();
+        $second = TujuanPembelajaran::factory()->for($assignment)->create();
+        $explicit = TujuanPembelajaran::factory()->for($assignment)->create(['urutan' => 20]);
+        $next = TujuanPembelajaran::factory()->for($assignment)->create();
+
+        $this->assertSame(1, $first->urutan);
+        $this->assertSame(2, $second->urutan);
+        $this->assertSame(20, $explicit->urutan);
+        $this->assertSame(21, $next->urutan);
+    }
+
     public function test_it_aggregates_each_sumative_category_per_tp_and_keeps_formative_separate(): void
     {
         $assignment = Pengampu::factory()->create();

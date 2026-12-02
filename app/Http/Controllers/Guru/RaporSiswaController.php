@@ -6,9 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\SaveDataRaporSiswaRequest;
 use App\Models\DataRaporSiswa;
 use App\Models\EkstrakurikulerSiswa;
+use App\Models\Kelas;
 use App\Models\RiwayatPenempatanSiswa;
+use App\Models\RiwayatWaliKelas;
 use App\Models\Siswa;
 use App\Models\TahunAjaran;
+use App\Services\GuruDashboardService;
+use App\Services\HomeroomAuthorizationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,15 +21,13 @@ use Illuminate\View\View;
 
 class RaporSiswaController extends Controller
 {
+    public function __construct(
+        private HomeroomAuthorizationService $homeroomAuthorization,
+        private GuruDashboardService $dashboardService,
+    ) {}
+
     public function edit(Request $request, Siswa $siswa): View
     {
-        $guru = $request->user()->guru()->firstOrFail();
-
-        abort_unless(
-            $guru->kelasWali()->whereKey($siswa->kelas_id)->exists(),
-            403
-        );
-
         $years = TahunAjaran::query()
             ->whereHas(
                 'pengampu',
@@ -39,24 +41,39 @@ class RaporSiswaController extends Controller
             ?? $years->first();
 
         abort_if($year === null, 404);
+        $canManageReport = $this->canManageCurrentPeriodReport($request, $siswa, $year);
+        $canManagePromotion = $this->canManagePromotionDecision($request, $siswa, $year);
+
+        abort_unless($canManageReport || $canManagePromotion, 403);
+
+        $promotionOnly = ! $canManageReport && $canManagePromotion;
 
         $record = DataRaporSiswa::query()
             ->where('siswa_id', $siswa->id)
             ->where('tahun_ajaran_id', $year->id)
+            ->when($promotionOnly, fn ($query) => $query->select([
+                'id', 'siswa_id', 'tahun_ajaran_id', 'keputusan_kenaikan', 'keputusan_oleh',
+            ]))
             ->first();
 
+        $teacher = $request->user()->guru()->firstOrFail();
+
         return view('guru.wali.rapor.data', [
+            ...$this->dashboardService->capabilities($teacher),
+            'guru' => $teacher,
+            'user' => $request->user(),
             'student' => $siswa,
             'years' => $years,
             'year' => $year,
             'record' => $record,
 
-            'activities' => EkstrakurikulerSiswa::query()
+            'activities' => $promotionOnly ? collect() : EkstrakurikulerSiswa::query()
                 ->where('siswa_id', $siswa->id)
                 ->where('tahun_ajaran_id', $year->id)
                 ->get(),
 
             'promotionLocked' => $this->promotionLocked($siswa, $year),
+            'promotionOnly' => $promotionOnly,
         ]);
     }
 
@@ -85,8 +102,7 @@ class RaporSiswaController extends Controller
                     : null,
             ])
             ->filter(
-                fn (array $activity): bool =>
-                    $activity['nama_kegiatan'] !== ''
+                fn (array $activity): bool => $activity['nama_kegiatan'] !== ''
             )
             ->values();
 
@@ -102,21 +118,39 @@ class RaporSiswaController extends Controller
                 ->lockForUpdate()
                 ->findOrFail($siswa->id);
 
-            $guru = $request->user()->guru()->firstOrFail();
+            $lockedClass = Kelas::query()
+                ->lockForUpdate()
+                ->find($student->kelas_id);
 
-            abort_unless(
-                $guru->kelasWali()
-                    ->whereKey($student->kelas_id)
-                    ->exists(),
-                403
-            );
+            abort_unless($lockedClass !== null, 403);
+            $student->setRelation('kelas', $lockedClass);
 
-            abort_unless(
-                $year->pengampu()
-                    ->where('kelas_id', $student->kelas_id)
-                    ->exists(),
-                404
-            );
+            RiwayatWaliKelas::query()
+                ->where('kelas_id', $lockedClass->id)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $reportFields = [
+                'sakit', 'izin', 'tanpa_keterangan', 'catatan_wali_kelas',
+                'kokurikuler', 'ekstrakurikuler',
+            ];
+            $hasReportInput = array_intersect(array_keys($data), $reportFields) !== [];
+            $hasPromotionInput = array_key_exists('keputusan_kenaikan', $data);
+
+            if ($hasReportInput) {
+                $this->authorizeCurrentPeriodStudent($request, $student, $year);
+                abort_unless(
+                    $year->pengampu()->where('kelas_id', $student->kelas_id)->exists(),
+                    404
+                );
+            }
+
+            if ($hasPromotionInput) {
+                abort_unless($this->canManagePromotionDecision($request, $student, $year), 403);
+            }
+
+            abort_unless($hasReportInput || $hasPromotionInput, 403);
 
             $record = DataRaporSiswa::query()
                 ->where('siswa_id', $student->id)
@@ -137,16 +171,14 @@ class RaporSiswaController extends Controller
 
                 if ($year->semester !== 'Genap') {
                     throw ValidationException::withMessages([
-                        'keputusan_kenaikan' =>
-                            'Keputusan kenaikan kelas hanya dapat dicatat pada semester genap.',
+                        'keputusan_kenaikan' => 'Keputusan kenaikan kelas hanya dapat dicatat pada semester genap.',
                     ]);
                 }
 
                 if ($decision !== $record?->keputusan_kenaikan) {
                     if ($this->promotionLocked($student, $year)) {
                         throw ValidationException::withMessages([
-                            'keputusan_kenaikan' =>
-                                'Keputusan kenaikan kelas tidak dapat diubah karena periode atau riwayat penempatan siswa tidak memenuhi ketentuan.',
+                            'keputusan_kenaikan' => 'Keputusan kenaikan kelas tidak dapat diubah karena periode atau riwayat penempatan siswa tidak memenuhi ketentuan.',
                         ]);
                     }
 
@@ -190,6 +222,36 @@ class RaporSiswaController extends Controller
         ])->with('success', 'Data rapor berhasil disimpan.');
     }
 
+    private function authorizeCurrentPeriodStudent(Request $request, Siswa $student, TahunAjaran $year): void
+    {
+        abort_unless($this->canManageCurrentPeriodReport($request, $student, $year), 403);
+    }
+
+    private function canManageCurrentPeriodReport(Request $request, Siswa $student, TahunAjaran $year): bool
+    {
+        $activePeriods = TahunAjaran::query()->where('aktif', true)->get();
+        $class = $student->kelas;
+
+        return $class !== null
+            && $activePeriods->count() === 1
+            && (int) $activePeriods->first()->id === (int) $year->id
+            && $this->homeroomAuthorization
+                ->forCurrentPeriodReportStudentManagement($request->user(), $class, $student)->canManage;
+    }
+
+    private function canManagePromotionDecision(Request $request, Siswa $student, TahunAjaran $year): bool
+    {
+        $activePeriods = TahunAjaran::query()->where('aktif', true)->get();
+        $class = $student->kelas;
+
+        return $class !== null
+            && $year->semester === 'Genap'
+            && $activePeriods->count() === 1
+            && (int) $activePeriods->first()->id === (int) $year->id
+            && $this->homeroomAuthorization
+                ->forCurrentStudentManagement($request->user(), $class, $student)->canManage;
+    }
+
     private function promotionLocked(
         Siswa $student,
         TahunAjaran $year
@@ -227,8 +289,8 @@ class RaporSiswaController extends Controller
         }
 
         $nextYearName = $matches[2]
-            . '/'
-            . ((int) $matches[2] + 1);
+            .'/'
+            .((int) $matches[2] + 1);
 
         return RiwayatPenempatanSiswa::query()
             ->where('siswa_id', $student->id)

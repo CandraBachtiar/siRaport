@@ -24,8 +24,9 @@ class WaliKelasDashboardController extends Controller
             'guru' => $guru,
             'user' => $user,
             'workspace' => 'wali',
-            ...$this->waliKelasService->workspace(
+            ...$this->waliKelasService->currentWorkspace(
                 $guru,
+                $user,
                 $request->integer('kelas_id') ?: null,
                 $request->integer('tahun_ajaran_id') ?: null,
             ),

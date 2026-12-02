@@ -9,7 +9,7 @@
             <div class="border-b border-slate-200 pb-6">
                 <p class="text-sm font-semibold text-emerald-600">Data Tahun Ajaran</p>
                 <h1 class="mt-2 text-2xl font-extrabold tracking-tight text-[#102d4b]">Edit Tahun Ajaran</h1>
-                <p class="mt-2 text-sm leading-6 text-slate-500">Perbarui periode, semester, atau status aktif.</p>
+                <p class="mt-2 text-sm leading-6 text-slate-500">Perbarui tahun, semester, tanggal periode, atau status aktif. Perubahan tanggal yang mengeluarkan riwayat tersimpan akan ditolak.</p>
             </div>
             <div class="pt-6">@include('admin.tahun-ajaran._form', ['action' => route('admin.tahun-ajaran.update', $tahunAjaran), 'method' => 'PUT', 'tahunAjaran' => $tahunAjaran, 'submitLabel' => 'Simpan Perubahan'])</div>
         </div>

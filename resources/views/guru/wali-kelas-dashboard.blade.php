@@ -67,13 +67,15 @@
                 <div class="rounded-xl bg-slate-50 p-4"><p class="text-sm text-slate-500">Deskripsi tervalidasi</p><strong class="mt-2 block text-2xl text-[#102d4b]">{{ $metrics['validatedDescriptionCount'] }}/{{ $metrics['studentCount'] }}</strong></div>
                 <div class="rounded-xl bg-emerald-50 p-4"><p class="text-sm text-emerald-700">Rapor siap dicetak</p><strong class="mt-2 block text-2xl text-emerald-800">{{ $metrics['readyReportCount'] }}/{{ $metrics['studentCount'] }}</strong></div>
             </div>
-            <div class="border-t border-slate-100 px-5 py-4 sm:px-6"><a href="{{ route('guru.wali.rapor.index', ['kelas_id' => $selectedClass?->id, 'tahun_ajaran_id' => $selectedSchoolYear?->id]) }}" class="rk-button rk-button-primary">Tinjau Data Rapor</a></div>
+            @if ($canAccessWaliReportRoutes)<div class="border-t border-slate-100 px-5 py-4 sm:px-6"><a href="{{ route('guru.wali.rapor.index', ['kelas_id' => $selectedClass?->id, 'tahun_ajaran_id' => $selectedSchoolYear?->id]) }}" class="rk-button rk-button-primary">Tinjau Data Rapor</a></div>@endif
         </article>
 
         @if ($selectedClass === null)
             <div class="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-800">Belum ada kelas perwalian. Hubungi administrator untuk menetapkan wali kelas.</div>
         @elseif ($selectedSchoolYear === null)
             <div class="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-800">Belum ada penugasan mata pelajaran untuk kelas ini.</div>
+        @elseif ($students->isNotEmpty() && $studentRows->isEmpty())
+            <div class="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-800">Ringkasan akademik belum ditampilkan karena penugasan wali atau riwayat penempatan siswa belum membuktikan cakupan penuh periode ini.</div>
         @endif
     </section>
 @endsection

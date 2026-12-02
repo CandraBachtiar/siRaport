@@ -9,6 +9,8 @@ use App\Models\MataPelajaran;
 use App\Models\Nilai;
 use App\Models\Pengampu;
 use App\Models\Penilaian;
+use App\Models\RiwayatPenempatanSiswa;
+use App\Models\RiwayatWaliKelas;
 use App\Models\Siswa;
 use App\Models\TahunAjaran;
 use App\Models\TujuanPembelajaran;
@@ -26,6 +28,7 @@ class WaliKelasControllerTest extends TestCase
         parent::setUp();
 
         $this->createAdminTestSchema();
+        $this->travelTo('2026-10-15 12:00:00');
     }
 
     public function test_students_page_displays_only_students_from_the_wali_class(): void
@@ -34,8 +37,9 @@ class WaliKelasControllerTest extends TestCase
         $guru = Guru::factory()->for($user)->create();
         $ownClass = Kelas::factory()->create(['wali_kelas_id' => $guru->id]);
         $otherClass = Kelas::factory()->create();
-        Siswa::factory()->for($ownClass)->create(['nama' => 'Siswa Kelas Wali']);
+        $student = Siswa::factory()->for($ownClass)->create(['nama' => 'Siswa Kelas Wali']);
         Siswa::factory()->for($otherClass)->create(['nama' => 'Siswa Kelas Lain']);
+        $this->authorizeClass($guru, $ownClass, $this->activePeriod(), [$student]);
 
         $response = $this->actingAs($user)->get(route('guru.wali.siswa.index'));
 
@@ -48,12 +52,118 @@ class WaliKelasControllerTest extends TestCase
     {
         $user = User::factory()->guru()->create();
         $guru = Guru::factory()->for($user)->create();
-        Kelas::factory()->create(['wali_kelas_id' => $guru->id]);
+        $ownClass = Kelas::factory()->create(['wali_kelas_id' => $guru->id]);
+        $this->authorizeClass($guru, $ownClass, $this->activePeriod());
         $otherStudent = Siswa::factory()->create();
 
         $response = $this->actingAs($user)->get(route('guru.wali.siswa.show', $otherStudent));
 
         $response->assertNotFound();
+    }
+
+    public function test_class_filter_cannot_select_a_class_outside_current_authority(): void
+    {
+        $user = User::factory()->guru()->create();
+        $teacher = Guru::factory()->for($user)->create();
+        $ownedClass = Kelas::factory()->create();
+        $otherClass = Kelas::factory()->create();
+        $this->authorizeClass($teacher, $ownedClass, $this->activePeriod());
+
+        $this->actingAs($user)->get(route('guru.wali.siswa.index', ['kelas_id' => $otherClass->id]))
+            ->assertNotFound();
+    }
+
+    public function test_current_legacy_roster_shows_identity_without_unverified_semester_data(): void
+    {
+        $user = User::factory()->guru()->create();
+        $teacher = Guru::factory()->for($user)->create();
+        $class = Kelas::factory()->create(['wali_kelas_id' => $teacher->id]);
+        $student = Siswa::factory()->for($class)->create(['nama' => 'Siswa Legacy Aktif']);
+        $period = $this->activePeriod();
+        $this->authorizeClass($teacher, $class, $period);
+
+        $response = $this->actingAs($user)->get(route('guru.wali.siswa.index'));
+
+        $response->assertOk()
+            ->assertSee('Siswa Legacy Aktif')
+            ->assertSee('Riwayat periode belum terverifikasi')
+            ->assertDontSee(route('guru.wali.siswa.show', $student), false);
+
+        $this->actingAs($user)->get(route('guru.wali.siswa.show', [
+            'siswa' => $student,
+            'tahun_ajaran_id' => $period->id,
+        ]))->assertNotFound();
+    }
+
+    public function test_conflicting_current_placements_are_excluded_from_the_roster(): void
+    {
+        $user = User::factory()->guru()->create();
+        $teacher = Guru::factory()->for($user)->create();
+        $class = Kelas::factory()->create(['wali_kelas_id' => $teacher->id]);
+        $student = Siswa::factory()->for($class)->create(['nama' => 'Siswa Placement Konflik']);
+        $period = $this->activePeriod();
+        $this->authorizeClass($teacher, $class, $period, [$student]);
+        RiwayatPenempatanSiswa::query()->create([
+            'siswa_id' => $student->id,
+            'kelas_id' => $class->id,
+            'tahun_ajaran_id' => $period->id,
+            'mulai_pada' => '2026-10-01',
+        ]);
+
+        $this->actingAs($user)->get(route('guru.wali.siswa.index'))
+            ->assertOk()
+            ->assertDontSee('Siswa Placement Konflik')
+            ->assertDontSee('Conflict');
+    }
+
+    public function test_student_who_joins_mid_period_gets_identity_but_no_whole_period_summary(): void
+    {
+        $user = User::factory()->guru()->create();
+        $teacher = Guru::factory()->for($user)->create();
+        $class = Kelas::factory()->create(['wali_kelas_id' => $teacher->id]);
+        $student = Siswa::factory()->for($class)->create(['nama' => 'Siswa Masuk Tengah Periode']);
+        $period = $this->activePeriod();
+        $this->authorizeClass($teacher, $class, $period);
+        RiwayatPenempatanSiswa::query()->create([
+            'siswa_id' => $student->id,
+            'kelas_id' => $class->id,
+            'tahun_ajaran_id' => $period->id,
+            'mulai_pada' => '2026-10-01',
+        ]);
+
+        $this->actingAs($user)->get(route('guru.wali.siswa.index'))
+            ->assertOk()
+            ->assertSee('Siswa Masuk Tengah Periode')
+            ->assertSee('Riwayat periode belum terverifikasi');
+        $this->actingAs($user)->get(route('guru.wali.siswa.show', [
+            'siswa' => $student,
+            'tahun_ajaran_id' => $period->id,
+        ]))->assertNotFound();
+    }
+
+    public function test_period_parameter_cannot_expand_progress_authority(): void
+    {
+        $user = User::factory()->guru()->create();
+        $teacher = Guru::factory()->for($user)->create();
+        $class = Kelas::factory()->create(['wali_kelas_id' => $teacher->id]);
+        $student = Siswa::factory()->for($class)->create();
+        $currentPeriod = $this->activePeriod();
+        $otherPeriod = TahunAjaran::factory()->create([
+            'tahun' => '2025/2026',
+            'semester' => 'Genap',
+            'aktif' => false,
+            'mulai_pada' => '2026-01-01',
+            'berakhir_pada' => '2026-06-30',
+        ]);
+        $this->authorizeClass($teacher, $class, $currentPeriod, [$student]);
+        Pengampu::factory()->create(['kelas_id' => $class->id, 'tahun_ajaran_id' => $currentPeriod->id]);
+        Pengampu::factory()->create(['kelas_id' => $class->id, 'tahun_ajaran_id' => $otherPeriod->id]);
+
+        $this->actingAs($user)->get(route('guru.wali.perkembangan.index', [
+            'kelas_id' => $class->id,
+            'tahun_ajaran_id' => $otherPeriod->id,
+            'siswa_id' => $student->id,
+        ]))->assertNotFound();
     }
 
     public function test_moved_student_keeps_old_score_but_disappears_from_old_period_views(): void
@@ -109,7 +219,7 @@ class WaliKelasControllerTest extends TestCase
         $this->actingAs($waliUser)->get(route('guru.wali.rapor.show', [
             'siswa' => $student,
             'tahun_ajaran_id' => $schoolYear->id,
-        ]))->assertNotFound();
+        ]))->assertForbidden();
     }
 
     public function test_progress_combines_real_scores_from_all_subjects(): void
@@ -131,6 +241,7 @@ class WaliKelasControllerTest extends TestCase
         ]);
         Nilai::factory()->create(['siswa_id' => $student->id, 'penilaian_id' => Penilaian::factory()->for($math)->create()->id, 'nilai' => 80]);
         Nilai::factory()->create(['siswa_id' => $student->id, 'penilaian_id' => Penilaian::factory()->for($science)->create()->id, 'nilai' => 60]);
+        $this->authorizeClass($guru, $class, $year, [$student]);
 
         $response = $this->actingAs($user)->get(route('guru.wali.perkembangan.index', [
             'kelas_id' => $class->id,
@@ -160,6 +271,7 @@ class WaliKelasControllerTest extends TestCase
         $firstAssessment = Penilaian::factory()->for($assignment)->create(['urutan' => 1]);
         Penilaian::factory()->for($assignment)->create(['urutan' => 2]);
         Nilai::factory()->create(['siswa_id' => $student->id, 'penilaian_id' => $firstAssessment->id, 'nilai' => 60]);
+        $this->authorizeClass($guru, $class, $year, [$student]);
 
         $response = $this->actingAs($user)->get(route('guru.wali.perhatian.index', [
             'kelas_id' => $class->id,
@@ -203,6 +315,7 @@ class WaliKelasControllerTest extends TestCase
                 'nilai' => $score,
             ]);
         }
+        $this->authorizeClass($guru, $class, $year, [$student]);
 
         $response = $this->actingAs($user)->get(route('guru.wali.perhatian.index', [
             'kelas_id' => $class->id,
@@ -222,6 +335,7 @@ class WaliKelasControllerTest extends TestCase
         $user = User::factory()->guru()->create();
         $guru = Guru::factory()->for($user)->create();
         $class = Kelas::factory()->create(['wali_kelas_id' => $guru->id]);
+        $this->activePeriod();
 
         $response = $this->actingAs($user)->get(route('guru.wali.perhatian.index', ['kelas_id' => $class->id]));
 
@@ -236,6 +350,7 @@ class WaliKelasControllerTest extends TestCase
         $class = Kelas::factory()->create(['wali_kelas_id' => $guru->id]);
         $year = TahunAjaran::factory()->create(['aktif' => true]);
         Pengampu::factory()->create(['kelas_id' => $class->id, 'tahun_ajaran_id' => $year->id]);
+        $this->authorizeClass($guru, $class, $year);
 
         $response = $this->actingAs($user)->get(route('guru.wali.perhatian.index', [
             'kelas_id' => $class->id,
@@ -254,6 +369,7 @@ class WaliKelasControllerTest extends TestCase
         $year = TahunAjaran::factory()->create(['aktif' => true]);
         $assignment = Pengampu::factory()->create(['kelas_id' => $class->id, 'tahun_ajaran_id' => $year->id]);
         Penilaian::factory()->for($assignment)->create();
+        $this->authorizeClass($guru, $class, $year);
 
         $response = $this->actingAs($user)->get(route('guru.wali.perhatian.index', [
             'kelas_id' => $class->id,
@@ -275,6 +391,7 @@ class WaliKelasControllerTest extends TestCase
         $goal = TujuanPembelajaran::factory()->for($assignment)->create();
         $assessment = Penilaian::factory()->for($assignment)->create(['tujuan_pembelajaran_id' => $goal->id]);
         Nilai::factory()->create(['siswa_id' => $student->id, 'penilaian_id' => $assessment->id, 'nilai' => 90]);
+        $this->authorizeClass($guru, $class, $year, [$student]);
 
         $response = $this->actingAs($user)->get(route('guru.wali.perhatian.index', [
             'kelas_id' => $class->id,
@@ -306,6 +423,7 @@ class WaliKelasControllerTest extends TestCase
             ]);
             Nilai::factory()->create(['siswa_id' => $student->id, 'penilaian_id' => $assessment->id, 'nilai' => $score]);
         }
+        $this->authorizeClass($guru, $class, $year, [$student]);
 
         $response = $this->actingAs($user)->get(route('guru.wali.perhatian.index', [
             'kelas_id' => $class->id,
@@ -322,6 +440,7 @@ class WaliKelasControllerTest extends TestCase
         $user = User::factory()->guru()->create();
         $guru = Guru::factory()->for($user)->create();
         $class = Kelas::factory()->create(['wali_kelas_id' => $guru->id]);
+        $this->activePeriod();
 
         $response = $this->actingAs($user)->get(route('guru.wali.rapor.index', ['kelas_id' => $class->id]));
 
@@ -366,6 +485,7 @@ class WaliKelasControllerTest extends TestCase
                 'nilai' => $scoreData['nilai'],
             ]);
         }
+        $this->authorizeClass($guru, $class, $year, [$student]);
 
         $teacherResponse = $this->actingAs($user)->get(route('guru.analisis.index', [
             'pengampu_id' => $assignment->id,
@@ -416,6 +536,7 @@ class WaliKelasControllerTest extends TestCase
             'penilaian_id' => $assessment->id,
             'nilai' => 0,
         ]);
+        $this->authorizeClass($guru, $class, $year, [$student]);
 
         $response = $this->actingAs($user)->get(route('guru.wali.perkembangan.index', [
             'kelas_id' => $class->id,
@@ -458,6 +579,7 @@ class WaliKelasControllerTest extends TestCase
         ]);
         $student = Siswa::factory()->for($class)->create();
         Penilaian::factory()->for($assignment)->create(['nama' => 'Tugas Belum Dinilai']);
+        $this->authorizeClass($guru, $class, $year, [$student]);
 
         $response = $this->actingAs($user)->get(route('guru.wali.perkembangan.index', [
             'kelas_id' => $class->id,
@@ -495,6 +617,7 @@ class WaliKelasControllerTest extends TestCase
             'penilaian_id' => $mathAssessment->id,
             'nilai' => 0,
         ]);
+        $this->authorizeClass($guru, $class, $year, [$student]);
 
         $response = $this->actingAs($user)->get(route('guru.wali.perkembangan.index', [
             'kelas_id' => $class->id,
@@ -571,6 +694,8 @@ class WaliKelasControllerTest extends TestCase
             ->assertSee('Citra Siap Cetak')
             ->assertSee('Menunjukkan capaian yang konsisten dan sangat baik.')
             ->assertSee('Ibu Wali');
+
+        $this->assertStringContainsString('Belum diisi.', $response->getContent());
     }
 
     public function test_report_preview_displays_identity_subject_and_completion_status(): void
@@ -611,6 +736,7 @@ class WaliKelasControllerTest extends TestCase
         $user = User::factory()->guru()->create(['email' => 'wali@example.test']);
         $guru = Guru::factory()->for($user)->create(['nama' => 'Bapak Wali Profil', 'nip' => '198765']);
         Kelas::factory()->create(['wali_kelas_id' => $guru->id, 'tingkat' => 'IX', 'nama' => 'B']);
+        $this->activePeriod();
 
         $response = $this->actingAs($user)->get(route('guru.wali.profil.show'));
 
@@ -626,7 +752,7 @@ class WaliKelasControllerTest extends TestCase
         $user = User::factory()->guru()->create();
         $guru = Guru::factory()->for($user)->create();
         $class = Kelas::factory()->create(['wali_kelas_id' => $guru->id]);
-        $ownYear = TahunAjaran::factory()->create();
+        $ownYear = TahunAjaran::factory()->create(['aktif' => true]);
         $otherYear = TahunAjaran::factory()->create();
         Pengampu::factory()->create(['kelas_id' => $class->id, 'tahun_ajaran_id' => $ownYear->id]);
 
@@ -636,5 +762,45 @@ class WaliKelasControllerTest extends TestCase
         ]));
 
         $response->assertNotFound();
+    }
+
+    private function activePeriod(): TahunAjaran
+    {
+        return TahunAjaran::factory()->create([
+            'tahun' => '2026/2027',
+            'semester' => 'Ganjil',
+            'aktif' => true,
+            'mulai_pada' => '2026-07-01',
+            'berakhir_pada' => '2027-06-30',
+        ]);
+    }
+
+    /** @param iterable<int, Siswa> $students */
+    private function authorizeClass(Guru $teacher, Kelas $class, TahunAjaran $period, iterable $students = []): void
+    {
+        $period->update([
+            'aktif' => true,
+            'mulai_pada' => '2026-07-01',
+            'berakhir_pada' => '2027-06-30',
+        ]);
+
+        RiwayatWaliKelas::query()->create([
+            'kelas_id' => $class->id,
+            'guru_id' => $teacher->id,
+            'tahun_ajaran_id' => $period->id,
+            'mulai_pada' => '2026-07-01',
+            'dicatat_oleh' => User::factory()->admin()->create()->id,
+            'alasan' => 'Penugasan fixture.',
+            'referensi_bukti' => 'SK-CONTROLLER-001',
+        ]);
+
+        foreach ($students as $student) {
+            RiwayatPenempatanSiswa::query()->create([
+                'siswa_id' => $student->id,
+                'kelas_id' => $class->id,
+                'tahun_ajaran_id' => $period->id,
+                'mulai_pada' => '2026-07-01',
+            ]);
+        }
     }
 }

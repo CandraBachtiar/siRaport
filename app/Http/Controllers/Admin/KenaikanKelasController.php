@@ -69,8 +69,7 @@ class KenaikanKelasController extends Controller
 
             $sourceGroups = $placements->filter(
                 fn ($group) => $group->contains(
-                    fn ($p) =>
-                        (int) $p->tahun_ajaran_id === (int) $year->id
+                    fn ($p) => (int) $p->tahun_ajaran_id === (int) $year->id
                         && (int) $p->kelas_id === (int) $class->id
                 )
             );
@@ -116,7 +115,7 @@ class KenaikanKelasController extends Controller
 
             if ($sourceGroups->isEmpty()) {
                 $warning = 'Tidak ditemukan riwayat penempatan yang cocok. '
-                    . 'Periksa tanggal dan catat riwayat yang sah melalui menu Siswa.';
+                    .'Periksa tanggal dan catat riwayat yang sah melalui menu Siswa.';
             }
         }
 
@@ -193,7 +192,21 @@ class KenaikanKelasController extends Controller
                 $this->invalid(
                     'mulai_pada',
                     'Aktifkan semester ganjil tahun ajaran berikutnya '
-                    . 'sebelum mengonfirmasi penempatan.'
+                    .'sebelum mengonfirmasi penempatan.'
+                );
+            }
+
+            if (! $this->dateWithinPeriod($year, $data['tanggal_akhir'])) {
+                $this->invalid(
+                    'tanggal_akhir',
+                    'Tanggal akhir harus berada dalam rentang periode sumber yang tercatat.'
+                );
+            }
+
+            if (! $this->dateWithinPeriod($targetYear, $data['mulai_pada'])) {
+                $this->invalid(
+                    'mulai_pada',
+                    'Tanggal mulai harus berada dalam rentang periode tujuan yang tercatat.'
                 );
             }
 
@@ -204,7 +217,7 @@ class KenaikanKelasController extends Controller
                 $this->invalid(
                     'mulai_pada',
                     'Tanggal mulai harus berada pada tahun kalender '
-                    . 'awal periode tujuan.'
+                    .'awal periode tujuan.'
                 );
             }
 
@@ -212,7 +225,7 @@ class KenaikanKelasController extends Controller
                 $this->invalid(
                     'kelas_tujuan_id',
                     'Kelas aktif sudah berbeda dari kelas asal. '
-                    . 'Periksa riwayat sebelum melanjutkan.'
+                    .'Periksa riwayat sebelum melanjutkan.'
                 );
             }
 
@@ -226,7 +239,7 @@ class KenaikanKelasController extends Controller
                 $this->invalid(
                     'kelas_tujuan_id',
                     'Sudah ada penempatan setelah tanggal akhir. '
-                    . 'Gunakan pemeriksaan riwayat, bukan penempatan ulang.'
+                    .'Gunakan pemeriksaan riwayat, bukan penempatan ulang.'
                 );
             }
 
@@ -270,7 +283,7 @@ class KenaikanKelasController extends Controller
                 $this->invalid(
                     'kelas_tujuan_id',
                     'Kelas tujuan tidak sesuai keputusan kenaikan. '
-                    . 'Kelulusan kelas VI ditangani terpisah.'
+                    .'Kelulusan kelas VI ditangani terpisah.'
                 );
             }
 
@@ -293,7 +306,7 @@ class KenaikanKelasController extends Controller
                 $this->invalid(
                     'tanggal_akhir',
                     'Masih ada nilai pada penilaian kelas asal '
-                    . 'setelah tanggal akhir. Periksa tanggal penempatan.'
+                    .'setelah tanggal akhir. Periksa tanggal penempatan.'
                 );
             }
 
@@ -316,7 +329,7 @@ class KenaikanKelasController extends Controller
                 $this->invalid(
                     'tanggal_akhir',
                     'Tanggal akhir tidak sama dengan riwayat yang sudah ditutup. '
-                    . 'Periksa dokumen penempatan.'
+                    .'Periksa dokumen penempatan.'
                 );
             }
 
@@ -339,7 +352,7 @@ class KenaikanKelasController extends Controller
         return $this->backToList($data)->with(
             'success',
             'Penempatan dan kelas aktif berhasil diperbarui. '
-                . 'Riwayat lama tetap tersimpan.'
+                .'Riwayat lama tetap tersimpan.'
         );
     }
 
@@ -410,7 +423,7 @@ class KenaikanKelasController extends Controller
             $this->invalid(
                 'siswa_id',
                 'Riwayat siswa pada kelas, periode, dan tanggal '
-                . 'yang dipilih belum valid atau bertabrakan.'
+                .'yang dipilih belum valid atau bertabrakan.'
             );
         }
 
@@ -430,11 +443,11 @@ class KenaikanKelasController extends Controller
             $this->invalid(
                 'tahun_ajaran_id',
                 'Pilih semester genap yang sah dan tanggal akhir '
-                . 'pada tahun kalender akhirnya.'
+                .'pada tahun kalender akhirnya.'
             );
         }
 
-        return $m[2] . '/' . ((int) $m[2] + 1);
+        return $m[2].'/'.((int) $m[2] + 1);
     }
 
     private function hasNextPlacement(
@@ -448,6 +461,12 @@ class KenaikanKelasController extends Controller
                 fn ($q) => $q->where('tahun', $nextName)
             )
             ->exists();
+    }
+
+    private function dateWithinPeriod(TahunAjaran $year, string $date): bool
+    {
+        return ($year->mulai_pada === null || $date >= $year->mulai_pada->toDateString())
+            && ($year->berakhir_pada === null || $date <= $year->berakhir_pada->toDateString());
     }
 
     private function level(string $value): ?int

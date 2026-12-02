@@ -38,6 +38,13 @@ class RaporSupportMigrationsTest extends TestCase
             $table->id();
             $table->string('tahun');
             $table->string('semester');
+            $table->boolean('aktif')->default(false);
+        });
+        Schema::create('kelas', function (Blueprint $table): void {
+            $table->id();
+        });
+        Schema::create('guru', function (Blueprint $table): void {
+            $table->id();
         });
         Schema::create('deskripsi', function (Blueprint $table): void {
             $table->id();
@@ -52,6 +59,10 @@ class RaporSupportMigrationsTest extends TestCase
 
         $fingerprintMigration->up();
         $supportMigration->up();
+        $kokurikulerMigration = require base_path(
+            'database/migrations/2026_11_27_001000_add_kokurikuler_to_data_rapor_siswa_table.php'
+        );
+        $kokurikulerMigration->up();
 
         $this->assertSame('sqlite', DB::getDefaultConnection());
         $this->assertSame(':memory:', config('database.connections.sqlite.database'));
@@ -61,6 +72,7 @@ class RaporSupportMigrationsTest extends TestCase
         $this->assertTrue($fingerprintColumn['nullable']);
         $this->assertTrue(Schema::hasTable('identitas_sekolah'));
         $this->assertTrue(Schema::hasTable('data_rapor_siswa'));
+        $this->assertTrue(Schema::hasColumn('data_rapor_siswa', 'kokurikuler'));
         $this->assertTrue(Schema::hasTable('ekstrakurikuler_siswa'));
 
         $legacyDescriptionId = DB::table('deskripsi')->insertGetId(['status' => 'tervalidasi']);
@@ -91,6 +103,7 @@ class RaporSupportMigrationsTest extends TestCase
         $this->assertContains('data_rapor_siswa_periode_unique', collect(Schema::getIndexes('data_rapor_siswa'))->pluck('name'));
         $this->assertContains('ekstrakurikuler_siswa_periode_unique', collect(Schema::getIndexes('ekstrakurikuler_siswa'))->pluck('name'));
         $reportColumns = collect(Schema::getColumns('data_rapor_siswa'))->keyBy('name');
+        $this->assertTrue($reportColumns['kokurikuler']['nullable']);
         $this->assertTrue($reportColumns['sakit']['nullable']);
         $this->assertTrue($reportColumns['izin']['nullable']);
         $this->assertTrue($reportColumns['tanpa_keterangan']['nullable']);
@@ -99,5 +112,25 @@ class RaporSupportMigrationsTest extends TestCase
 
         $this->expectException(QueryException::class);
         DataRaporSiswa::query()->create(['siswa_id' => 99, 'tahun_ajaran_id' => 1]);
+    }
+
+    public function test_homeroom_history_migrations_add_period_dates_and_restrictive_audited_tables(): void
+    {
+        $periodMigration = require base_path('database/migrations/2026_11_29_221212_add_period_dates_to_tahun_ajaran_table.php');
+        $historyMigration = require base_path('database/migrations/2026_11_29_221213_create_riwayat_wali_kelas_tables.php');
+
+        $periodMigration->up();
+        $historyMigration->up();
+
+        $this->assertTrue(Schema::hasColumn('tahun_ajaran', 'mulai_pada'));
+        $this->assertTrue(Schema::hasColumn('tahun_ajaran', 'berakhir_pada'));
+        $this->assertTrue(Schema::hasTable('riwayat_wali_kelas'));
+        $this->assertTrue(Schema::hasTable('riwayat_wali_kelas_audit'));
+        $this->assertCount(4, Schema::getForeignKeys('riwayat_wali_kelas'));
+        $this->assertCount(2, Schema::getForeignKeys('riwayat_wali_kelas_audit'));
+        $this->assertContains(
+            'rwk_kelas_periode_rentang_idx',
+            collect(Schema::getIndexes('riwayat_wali_kelas'))->pluck('name'),
+        );
     }
 }

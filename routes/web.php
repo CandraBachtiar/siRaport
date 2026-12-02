@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\KenaikanKelasController;
 use App\Http\Controllers\Admin\MataPelajaranController;
 use App\Http\Controllers\Admin\PengampuController;
 use App\Http\Controllers\Admin\RiwayatPenempatanSiswaController;
+use App\Http\Controllers\Admin\RiwayatWaliKelasController;
 use App\Http\Controllers\Admin\SiswaController;
 use App\Http\Controllers\Admin\SiswaImportController;
 use App\Http\Controllers\Admin\TahunAjaranController;
@@ -23,6 +24,7 @@ use App\Http\Controllers\Guru\NilaiImportController;
 use App\Http\Controllers\Guru\PenilaianController;
 use App\Http\Controllers\Guru\RaporSiswaController;
 use App\Http\Controllers\Guru\RekapNilaiController;
+use App\Http\Controllers\Guru\RiwayatWaliKelasController as GuruRiwayatWaliKelasController;
 use App\Http\Controllers\Guru\SiswaPerluPerhatianController;
 use App\Http\Controllers\Guru\TujuanPembelajaranController;
 use App\Http\Controllers\Guru\WaliKelasController;
@@ -122,6 +124,15 @@ Route::middleware(['auth', 'admin', 'cache.headers:no_store;no_cache;must_revali
             ->except('show')
             ->parameters(['kelas' => 'kelas']);
 
+        Route::post('/kelas/{kelas}/riwayat-wali-kelas', [RiwayatWaliKelasController::class, 'store'])
+            ->name('kelas.riwayat-wali-kelas.store');
+
+        Route::post('/kelas/{kelas}/riwayat-wali-kelas/{riwayatWaliKelas}/tutup', [RiwayatWaliKelasController::class, 'close'])
+            ->name('kelas.riwayat-wali-kelas.close');
+
+        Route::put('/kelas/{kelas}/riwayat-wali-kelas/{riwayatWaliKelas}', [RiwayatWaliKelasController::class, 'correct'])
+            ->name('kelas.riwayat-wali-kelas.correct');
+
         Route::resource('mata-pelajaran', MataPelajaranController::class)
             ->except('show')
             ->parameters(['mata-pelajaran' => 'mata_pelajaran']);
@@ -146,48 +157,57 @@ Route::middleware(['auth', 'guru', 'cache.headers:no_store;no_cache;must_revalid
             ->name('mapel.dashboard');
 
         Route::get('/wali-kelas/dashboard', WaliKelasDashboardController::class)
-            ->middleware('guru.wali')
             ->name('wali.dashboard');
 
-        Route::middleware('guru.wali')
-            ->prefix('wali-kelas')
+        Route::prefix('wali-kelas')
             ->name('wali.')
             ->group(function (): void {
-                Route::get('/siswa/{siswa}/data-rapor', [RaporSiswaController::class, 'edit'])
-                    ->name('rapor.data.edit');
+                Route::prefix('riwayat-wali-kelas')->name('riwayat.')->group(function (): void {
+                    Route::get('/', [GuruRiwayatWaliKelasController::class, 'index'])->name('index');
+                    Route::get('/{riwayatWaliKelas}', [GuruRiwayatWaliKelasController::class, 'show'])->name('show');
+                    Route::get('/{riwayatWaliKelas}/siswa/{siswa}', [GuruRiwayatWaliKelasController::class, 'student'])->name('student');
+                    Route::get('/{riwayatWaliKelas}/siswa/{siswa}/preview', [GuruRiwayatWaliKelasController::class, 'preview'])->name('preview');
+                });
 
-                Route::put('/siswa/{siswa}/data-rapor', [RaporSiswaController::class, 'update'])
-                    ->name('rapor.data.update');
+                Route::middleware('guru.wali.current')->group(function (): void {
+                    Route::get('/siswa', [WaliKelasController::class, 'students'])
+                        ->name('siswa.index');
 
-                Route::get('/siswa', [WaliKelasController::class, 'students'])
-                    ->name('siswa.index');
+                    Route::get('/siswa/{siswa}', [WaliKelasController::class, 'student'])
+                        ->name('siswa.show');
 
-                Route::get('/siswa/{siswa}', [WaliKelasController::class, 'student'])
-                    ->name('siswa.show');
+                    Route::get('/perkembangan', [WaliKelasController::class, 'progress'])
+                        ->name('perkembangan.index');
 
-                Route::get('/perkembangan', [WaliKelasController::class, 'progress'])
-                    ->name('perkembangan.index');
+                    Route::get('/siswa-perlu-perhatian', [WaliKelasController::class, 'attention'])
+                        ->name('perhatian.index');
+                });
 
-                Route::get('/siswa-perlu-perhatian', [WaliKelasController::class, 'attention'])
-                    ->name('perhatian.index');
+                Route::middleware('guru.wali.current')->group(function (): void {
+                    Route::get('/siswa/{siswa}/data-rapor', [RaporSiswaController::class, 'edit'])
+                        ->name('rapor.data.edit');
 
-                Route::get('/deskripsi-rapor', [DeskripsiRaporController::class, 'index'])
-                    ->name('deskripsi.index');
+                    Route::put('/siswa/{siswa}/data-rapor', [RaporSiswaController::class, 'update'])
+                        ->name('rapor.data.update');
 
-                Route::put('/deskripsi-rapor/{pengampu}/{siswa}', [DeskripsiRaporController::class, 'update'])
-                    ->name('deskripsi.update');
+                    Route::get('/deskripsi-rapor', [DeskripsiRaporController::class, 'index'])
+                        ->name('deskripsi.index');
 
-                Route::get('/rapor', [WaliKelasController::class, 'reports'])
-                    ->name('rapor.index');
+                    Route::put('/deskripsi-rapor/{pengampu}/{siswa}', [DeskripsiRaporController::class, 'update'])
+                        ->name('deskripsi.update');
 
-                Route::get('/rapor/{siswa}', [WaliKelasController::class, 'report'])
-                    ->name('rapor.show');
+                    Route::get('/rapor', [WaliKelasController::class, 'reports'])
+                        ->name('rapor.index');
 
-                Route::get('/rapor/{siswa}/cetak', [WaliKelasController::class, 'print'])
-                    ->name('rapor.print');
+                    Route::get('/rapor/{siswa}', [WaliKelasController::class, 'report'])
+                        ->name('rapor.show');
 
-                Route::get('/profil', [WaliKelasController::class, 'profile'])
-                    ->name('profil.show');
+                    Route::get('/rapor/{siswa}/cetak', [WaliKelasController::class, 'print'])
+                        ->name('rapor.print');
+
+                    Route::get('/profil', [WaliKelasController::class, 'profile'])
+                        ->name('profil.show');
+                });
             });
 
         Route::middleware('guru.mapel')

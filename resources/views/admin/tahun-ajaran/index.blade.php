@@ -24,6 +24,7 @@
                             <th class="w-16 px-5 py-4 text-left text-xs font-bold uppercase tracking-wider text-slate-500">No</th>
                             <th class="px-5 py-4 text-left text-xs font-bold uppercase tracking-wider text-slate-500">Tahun Ajaran</th>
                             <th class="px-5 py-4 text-left text-xs font-bold uppercase tracking-wider text-slate-500">Semester</th>
+                            <th class="px-5 py-4 text-left text-xs font-bold uppercase tracking-wider text-slate-500">Tanggal Periode</th>
                             <th class="px-5 py-4 text-left text-xs font-bold uppercase tracking-wider text-slate-500">Status</th>
                             <th class="px-5 py-4 text-right text-xs font-bold uppercase tracking-wider text-slate-500">Aksi</th>
                         </tr>
@@ -34,6 +35,13 @@
                                 <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-500">{{ $tahunAjaran->firstItem() + $loop->index }}</td>
                                 <td class="whitespace-nowrap px-5 py-4 text-sm font-bold text-[#102d4b]">{{ $item->tahun }}</td>
                                 <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-600">{{ $item->semester }}</td>
+                                <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-600">
+                                    @if ($item->mulai_pada !== null && $item->berakhir_pada !== null)
+                                        {{ $item->mulai_pada->format('d/m/Y') }} – {{ $item->berakhir_pada->format('d/m/Y') }}
+                                    @else
+                                        <span class="font-semibold text-amber-700">Periode belum dilengkapi</span>
+                                    @endif
+                                </td>
                                 <td class="whitespace-nowrap px-5 py-4">
                                     @if ($item->aktif)
                                         <span class="inline-flex rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-700">Aktif</span>
@@ -54,7 +62,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="5" class="px-5 py-16 text-center">
+                                <td colspan="6" class="px-5 py-16 text-center">
                                     <span class="mx-auto grid size-12 place-items-center rounded-full bg-slate-100 text-lg font-bold text-slate-400">T</span>
                                     <p class="mt-4 font-bold text-slate-700">Data tahun ajaran belum tersedia</p>
                                     <p class="mt-1 text-sm text-slate-500">Tambahkan tahun ajaran untuk mulai mengelola periode akademik.</p>

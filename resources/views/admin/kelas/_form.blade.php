@@ -4,6 +4,10 @@
         @method($method)
     @endif
 
+    @error('wali_kelas_id')
+        <p class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-700" role="alert">{{ $message }}</p>
+    @enderror
+
     <div class="grid gap-6 sm:grid-cols-2">
         <div class="grid gap-2">
             <label for="tingkat" class="text-sm font-semibold text-slate-700">Tingkat</label>
@@ -21,24 +25,17 @@
             @enderror
         </div>
 
-        <div class="grid gap-2 sm:col-span-2">
-            <div class="flex items-center justify-between gap-3">
-                <label for="wali_kelas_id" class="text-sm font-semibold text-slate-700">Wali Kelas</label>
-                <span class="text-xs text-slate-400">Opsional</span>
+        @if ($kelas !== null)
+            <div class="grid gap-2 sm:col-span-2">
+                <span class="text-sm font-semibold text-slate-700">Wali Kelas Saat Ini</span>
+                <div class="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+                    {{ $kelas->waliKelas?->nama ?? 'Belum ditentukan' }}
+                    <p class="mt-1 text-xs font-normal text-slate-500">Perubahan penugasan dikelola melalui Riwayat Penugasan Wali Kelas di bawah.</p>
+                </div>
             </div>
-            <select id="wali_kelas_id" name="wali_kelas_id" class="h-12 rounded-xl border bg-white px-4 text-sm outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 {{ $errors->has('wali_kelas_id') ? 'border-red-400' : 'border-slate-300' }}" @if ($errors->has('wali_kelas_id')) aria-invalid="true" aria-describedby="wali_kelas_id-error" @endif>
-                <option value="">Belum Ditentukan</option>
-                @foreach ($guruList as $guru)
-                    <option value="{{ $guru->id }}" @selected((int) old('wali_kelas_id', $kelas?->wali_kelas_id) === $guru->id)>{{ $guru->user->name }}{{ $guru->nip ? ' — '.$guru->nip : '' }}</option>
-                @endforeach
-            </select>
-            @if ($guruList->isEmpty())
-                <p class="text-sm text-amber-700">Belum ada data guru yang dapat dipilih sebagai wali kelas.</p>
-            @endif
-            @error('wali_kelas_id')
-                <p id="wali_kelas_id-error" class="text-sm font-medium text-red-600" role="alert">{{ $message }}</p>
-            @enderror
-        </div>
+        @else
+            <p class="text-sm leading-6 text-slate-500 sm:col-span-2">Kelas baru dibuat tanpa wali kelas. Tetapkan wali setelah kelas tersimpan melalui riwayat penugasan, dengan tahun ajaran dan tanggal yang sah.</p>
+        @endif
     </div>
 
     <div class="flex flex-col-reverse gap-3 border-t border-slate-200 pt-6 sm:flex-row sm:justify-end">

@@ -36,4 +36,9 @@ class Kelas extends Model
     {
         return $this->hasMany(RiwayatPenempatanSiswa::class);
     }
+
+    public function riwayatWaliKelas(): HasMany
+    {
+        return $this->hasMany(RiwayatWaliKelas::class);
+    }
 }

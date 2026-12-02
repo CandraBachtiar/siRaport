@@ -5,18 +5,28 @@ namespace App\Services;
 use App\Models\Guru;
 use App\Models\Pengampu;
 use App\Models\Penilaian;
+use App\Models\RiwayatWaliKelas;
 use App\Models\TahunAjaran;
 
 class GuruDashboardService
 {
-    public function __construct(private GuruAnalysisService $analysisService) {}
+    public function __construct(
+        private GuruAnalysisService $analysisService,
+        private HomeroomAuthorizationService $homeroomAuthorization,
+    ) {}
 
-    /** @return array{canAccessMapel: bool, canAccessWaliKelas: bool} */
+    /** @return array{canAccessMapel: bool, canAccessWaliKelas: bool, canAccessWaliReportRoutes: bool, canAccessWaliHistory: bool} */
     public function capabilities(Guru $guru): array
     {
+        $actor = $guru->user()->firstOrFail();
+
+        $currentClasses = $this->homeroomAuthorization->classesForCurrentManagement($actor);
+
         return [
             'canAccessMapel' => $guru->pengampu()->exists(),
-            'canAccessWaliKelas' => $guru->kelasWali()->exists(),
+            'canAccessWaliKelas' => $currentClasses->isNotEmpty(),
+            'canAccessWaliReportRoutes' => $currentClasses->isNotEmpty(),
+            'canAccessWaliHistory' => RiwayatWaliKelas::query()->where('guru_id', $guru->id)->exists(),
         ];
     }
 
@@ -89,11 +99,12 @@ class GuruDashboardService
     public function waliKelasDashboard(Guru $guru): array
     {
         $activeSchoolYear = $this->activeSchoolYear();
-        $classes = $guru->kelasWali()
-            ->withCount('siswa')
-            ->orderBy('tingkat')
-            ->orderBy('nama')
-            ->get();
+        $actor = $guru->user()->firstOrFail();
+        $classes = $this->homeroomAuthorization->classesForCurrentManagement($actor);
+        $classes->each(fn ($class) => $class->setAttribute(
+            'siswa_count',
+            $this->homeroomAuthorization->currentStudentsForManagement($actor, $class)->count(),
+        ));
         $classIds = $classes->pluck('id');
         $assignments = Pengampu::query()
             ->whereIn('kelas_id', $classIds)

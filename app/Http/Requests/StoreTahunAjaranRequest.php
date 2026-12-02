@@ -32,6 +32,8 @@ class StoreTahunAjaranRequest extends FormRequest
             ],
             'semester' => ['required', Rule::in(['Ganjil', 'Genap'])],
             'aktif' => ['boolean'],
+            'mulai_pada' => ['required', 'date_format:Y-m-d'],
+            'berakhir_pada' => ['required', 'date_format:Y-m-d', 'after_or_equal:mulai_pada'],
         ];
     }
 
@@ -45,6 +47,11 @@ class StoreTahunAjaranRequest extends FormRequest
             'semester.required' => 'Semester wajib dipilih.',
             'semester.in' => 'Semester harus Ganjil atau Genap.',
             'aktif.boolean' => 'Status aktif tidak valid.',
+            'mulai_pada.required' => 'Tanggal mulai periode wajib diisi berdasarkan kalender akademik resmi.',
+            'mulai_pada.date_format' => 'Tanggal mulai periode harus menggunakan format YYYY-MM-DD.',
+            'berakhir_pada.required' => 'Tanggal berakhir periode wajib diisi berdasarkan kalender akademik resmi.',
+            'berakhir_pada.date_format' => 'Tanggal berakhir periode harus menggunakan format YYYY-MM-DD.',
+            'berakhir_pada.after_or_equal' => 'Tanggal berakhir periode tidak boleh mendahului tanggal mulai.',
         ];
     }
 }

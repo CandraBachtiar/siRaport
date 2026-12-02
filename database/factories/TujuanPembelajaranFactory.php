@@ -20,7 +20,9 @@ class TujuanPembelajaranFactory extends Factory
     {
         return [
             'pengampu_id' => Pengampu::factory(),
-            'urutan' => fake()->numberBetween(1, 999),
+            'urutan' => fn (array $attributes): int => ((int) TujuanPembelajaran::query()
+                ->where('pengampu_id', $attributes['pengampu_id'])
+                ->max('urutan')) + 1,
             'tujuan' => fake()->sentence(),
             'kktp' => fake()->randomFloat(2, 60, 85),
             'metode_rekap' => TujuanPembelajaran::METODE_RATA_RATA,

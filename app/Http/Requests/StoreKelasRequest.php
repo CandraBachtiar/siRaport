@@ -2,10 +2,8 @@
 
 namespace App\Http\Requests;
 
-use App\Models\Guru;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 class StoreKelasRequest extends FormRequest
 {
@@ -27,7 +25,7 @@ class StoreKelasRequest extends FormRequest
         return [
             'tingkat' => ['required', 'string', 'max:255'],
             'nama' => ['required', 'string', 'max:255'],
-            'wali_kelas_id' => ['nullable', 'integer', Rule::exists(Guru::class, 'id')],
+            'wali_kelas_id' => ['prohibited'],
         ];
     }
 
@@ -41,8 +39,7 @@ class StoreKelasRequest extends FormRequest
         return [
             'tingkat.required' => 'Tingkat kelas wajib diisi.',
             'nama.required' => 'Nama kelas wajib diisi.',
-            'wali_kelas_id.integer' => 'Wali kelas yang dipilih tidak valid.',
-            'wali_kelas_id.exists' => 'Wali kelas yang dipilih tidak valid.',
+            'wali_kelas_id.prohibited' => 'Wali kelas hanya dapat ditetapkan melalui riwayat penugasan.',
         ];
     }
 }

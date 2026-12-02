@@ -9,7 +9,7 @@
             <div class="border-b border-slate-200 pb-6">
                 <p class="text-sm font-semibold text-emerald-600">Data Kelas</p>
                 <h1 class="mt-2 text-2xl font-extrabold tracking-tight text-[#102d4b]">Tambah Kelas</h1>
-                <p class="mt-2 text-sm leading-6 text-slate-500">Isi tingkat dan nama rombel, lalu pilih guru sebagai wali kelas jika diperlukan.</p>
+                <p class="mt-2 text-sm leading-6 text-slate-500">Isi tingkat dan nama rombel. Penugasan wali kelas dicatat setelah kelas tersimpan melalui riwayat penugasan.</p>
             </div>
 
             <div class="pt-6">

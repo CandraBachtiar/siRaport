@@ -19,6 +19,8 @@
                     <strong class="mt-3 block text-slate-700">Belum ada data penilaian.</strong><span class="mt-1 block text-slate-500">Belum ada penilaian pada penugasan untuk periode ini.</span>
                 @elseif ($attentionData['studentCount'] === 0)
                     <strong class="mt-3 block text-slate-700">Belum ada siswa pada kelas ini.</strong><span class="mt-1 block text-slate-500">Data perhatian akan tersedia setelah siswa ditempatkan di kelas.</span>
+                @elseif ($studentRows->isEmpty())
+                    <strong class="mt-3 block text-slate-700">Ringkasan periode belum dapat diverifikasi.</strong><span class="mt-1 block text-slate-500">Penugasan wali dan riwayat penempatan harus mencakup seluruh periode sebelum indikator akademik ditampilkan.</span>
                 @elseif ($attentionData['insufficientTrendCount'] > 0 && $attentionData['insufficientTrendCount'] === $attentionData['trendCount'])
                     <strong class="mt-3 block text-slate-700">Data belum cukup untuk dianalisis.</strong><span class="mt-1 block text-slate-500">Tren memerlukan sedikitnya empat nilai. Lengkapi penilaian untuk mendapatkan analisis perkembangan.</span>
                 @else

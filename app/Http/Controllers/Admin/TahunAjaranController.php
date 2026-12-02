@@ -5,10 +5,14 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreTahunAjaranRequest;
 use App\Http\Requests\UpdateTahunAjaranRequest;
+use App\Models\Kelas;
+use App\Models\RiwayatWaliKelas;
 use App\Models\TahunAjaran;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class TahunAjaranController extends Controller
@@ -39,8 +43,21 @@ class TahunAjaranController extends Controller
 
         DB::transaction(function () use ($data): void {
             if ($data['aktif'] ?? false) {
-                $this->lockTahunAjaranRows();
+                $classes = $this->lockAllClasses();
+                $years = $this->lockTahunAjaranRows();
+                $assignments = $this->lockAllHomeroomAssignments();
+                $previousActivePeriodIds = $years->where('aktif', true)->modelKeys();
                 TahunAjaran::query()->where('aktif', true)->update(['aktif' => false]);
+
+                $newPeriod = TahunAjaran::query()->create($data);
+                $this->synchronizeClassHomeroomTeachers(
+                    $classes,
+                    $assignments,
+                    $previousActivePeriodIds,
+                    $newPeriod->id,
+                );
+
+                return;
             }
 
             TahunAjaran::create($data);
@@ -62,28 +79,187 @@ class TahunAjaranController extends Controller
         $data = [...$request->validated(), 'aktif' => $request->boolean('aktif')];
 
         DB::transaction(function () use ($data, $tahunAjaran): void {
-            $this->lockTahunAjaranRows();
+            $classes = $this->lockAllClasses();
+            $years = $this->lockTahunAjaranRows();
+            $previousActivePeriodIds = $years->where('aktif', true)->modelKeys();
+
+            $lockedTahunAjaran = $years->firstWhere('id', $tahunAjaran->getKey());
+
+            if ($lockedTahunAjaran === null) {
+                abort(404);
+            }
+
+            $synchronizeMaster = $lockedTahunAjaran->aktif || ($data['aktif'] ?? false);
+            $assignments = $synchronizeMaster ? $this->lockAllHomeroomAssignments() : null;
+
+            if (
+                array_key_exists('mulai_pada', $data)
+                && array_key_exists('berakhir_pada', $data)
+                && $data['mulai_pada'] !== null
+                && $data['berakhir_pada'] !== null
+            ) {
+                $this->ensurePeriodContainsExistingHistory(
+                    $lockedTahunAjaran,
+                    $data['mulai_pada'],
+                    $data['berakhir_pada'],
+                );
+            }
 
             if ($data['aktif'] ?? false) {
                 TahunAjaran::query()
                     ->where('aktif', true)
-                    ->whereKeyNot($tahunAjaran->getKey())
+                    ->whereKeyNot($lockedTahunAjaran->getKey())
                     ->update(['aktif' => false]);
             }
 
-            $tahunAjaran->update($data);
+            $lockedTahunAjaran->update($data);
+
+            if ($synchronizeMaster) {
+                $activePeriodId = TahunAjaran::query()
+                    ->where('aktif', true)
+                    ->orderBy('id')
+                    ->value('id');
+
+                $this->synchronizeClassHomeroomTeachers(
+                    $classes,
+                    $assignments ?? new EloquentCollection,
+                    $previousActivePeriodIds,
+                    $activePeriodId === null ? null : (int) $activePeriodId,
+                );
+            }
         });
 
         return redirect()->route('admin.tahun-ajaran.index')->with('success', 'Data tahun ajaran berhasil diperbarui.');
     }
 
-    private function lockTahunAjaranRows(): void
+    /** @return EloquentCollection<int, Kelas> */
+    private function lockAllClasses(): EloquentCollection
     {
-        TahunAjaran::query()
-            ->select('id')
+        return Kelas::query()
             ->orderBy('id')
             ->lockForUpdate()
             ->get();
+    }
+
+    /** @return EloquentCollection<int, TahunAjaran> */
+    private function lockTahunAjaranRows(): EloquentCollection
+    {
+        return TahunAjaran::query()
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+    }
+
+    /** @return EloquentCollection<int, RiwayatWaliKelas> */
+    private function lockAllHomeroomAssignments(): EloquentCollection
+    {
+        return RiwayatWaliKelas::query()
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+    }
+
+    /**
+     * @param  EloquentCollection<int, Kelas>  $classes
+     * @param  EloquentCollection<int, RiwayatWaliKelas>  $assignments
+     * @param  array<int, int>  $previousPeriodIds
+     */
+    private function synchronizeClassHomeroomTeachers(
+        EloquentCollection $classes,
+        EloquentCollection $assignments,
+        array $previousPeriodIds,
+        ?int $activePeriodId,
+    ): void {
+        $assignments->load('tahunAjaran');
+        $previousTeacherIds = [];
+
+        foreach ($assignments as $assignment) {
+            if (in_array((int) $assignment->tahun_ajaran_id, $previousPeriodIds, true)) {
+                $previousTeacherIds[$assignment->kelas_id][] = (int) $assignment->guru_id;
+            }
+        }
+
+        $activeTeacherIds = $activePeriodId === null
+            ? []
+            : $this->currentTeacherIdsForPeriods($assignments, [$activePeriodId]);
+
+        foreach ($classes as $class) {
+            $currentTeacherId = $activeTeacherIds[$class->id] ?? null;
+
+            if ($currentTeacherId !== null) {
+                if ((int) $class->wali_kelas_id !== $currentTeacherId) {
+                    $class->update(['wali_kelas_id' => $currentTeacherId]);
+                }
+
+                continue;
+            }
+
+            $previousTeacherIdsForClass = $previousTeacherIds[$class->id] ?? [];
+
+            if (in_array((int) $class->wali_kelas_id, $previousTeacherIdsForClass, true)) {
+                $class->update(['wali_kelas_id' => null]);
+            }
+        }
+    }
+
+    /**
+     * @param  EloquentCollection<int, RiwayatWaliKelas>  $assignments
+     * @param  array<int, int>  $periodIds
+     * @return array<int, int>
+     */
+    private function currentTeacherIdsForPeriods(EloquentCollection $assignments, array $periodIds): array
+    {
+        $currentAssignments = $assignments
+            ->filter(fn (RiwayatWaliKelas $assignment): bool => in_array((int) $assignment->tahun_ajaran_id, $periodIds, true)
+                && $assignment->covers(
+                    today()->toDateString(),
+                    $assignment->tahunAjaran->berakhir_pada?->toDateString(),
+                )
+            )
+            ->sort(fn (RiwayatWaliKelas $first, RiwayatWaliKelas $second): int => $second->mulai_pada->getTimestamp() <=> $first->mulai_pada->getTimestamp()
+                ?: $second->id <=> $first->id
+            );
+        $teacherIds = [];
+
+        foreach ($currentAssignments as $assignment) {
+            $teacherIds[$assignment->kelas_id] ??= (int) $assignment->guru_id;
+        }
+
+        return $teacherIds;
+    }
+
+    private function ensurePeriodContainsExistingHistory(
+        TahunAjaran $tahunAjaran,
+        string $startDate,
+        string $endDate,
+    ): void {
+        $assignments = $tahunAjaran->riwayatWaliKelas()->lockForUpdate()->get();
+
+        foreach ($assignments as $assignment) {
+            if (
+                $assignment->mulai_pada->toDateString() < $startDate
+                || $assignment->mulai_pada->toDateString() > $endDate
+                || ($assignment->berakhir_pada !== null && $assignment->berakhir_pada->toDateString() > $endDate)
+            ) {
+                throw ValidationException::withMessages([
+                    'mulai_pada' => 'Tanggal periode baru akan mengeluarkan riwayat wali kelas yang sudah tercatat. Sesuaikan tanggal berdasarkan bukti resmi atau koreksi riwayat secara terpisah.',
+                ]);
+            }
+        }
+
+        $placements = $tahunAjaran->riwayatPenempatanSiswa()->lockForUpdate()->get();
+
+        foreach ($placements as $placement) {
+            if (
+                $placement->mulai_pada->toDateString() < $startDate
+                || $placement->mulai_pada->toDateString() > $endDate
+                || ($placement->berakhir_pada !== null && $placement->berakhir_pada->toDateString() > $endDate)
+            ) {
+                throw ValidationException::withMessages([
+                    'mulai_pada' => 'Tanggal periode baru akan mengeluarkan riwayat penempatan siswa yang sudah tercatat. Sesuaikan tanggal berdasarkan bukti resmi.',
+                ]);
+            }
+        }
     }
 
     public function destroy(TahunAjaran $tahunAjaran): RedirectResponse
@@ -105,6 +281,10 @@ class TahunAjaranController extends Controller
                 return 'riwayat';
             }
 
+            if (DB::table('riwayat_wali_kelas')->where('tahun_ajaran_id', $lockedTahunAjaran->getKey())->exists()) {
+                return 'riwayat_wali';
+            }
+
             $lockedTahunAjaran->delete();
 
             return 'deleted';
@@ -120,6 +300,10 @@ class TahunAjaranController extends Controller
 
         if ($result === 'riwayat') {
             return redirect()->route('admin.tahun-ajaran.index')->with('error', 'Tahun ajaran tidak dapat dihapus karena tercatat dalam riwayat penempatan siswa.');
+        }
+
+        if ($result === 'riwayat_wali') {
+            return redirect()->route('admin.tahun-ajaran.index')->with('error', 'Tahun ajaran tidak dapat dihapus karena tercatat dalam riwayat wali kelas.');
         }
 
         return redirect()->route('admin.tahun-ajaran.index')->with('success', 'Data tahun ajaran berhasil dihapus.');

@@ -23,6 +23,7 @@ class RaporDigitalFlowTest extends TestCase
         parent::setUp();
 
         $this->createAdminTestSchema();
+        $this->travelTo('2025-10-15 12:00:00');
     }
 
     public function test_complete_admin_to_printed_report_flow_uses_consistent_academic_data(): void
@@ -287,7 +288,6 @@ class RaporDigitalFlowTest extends TestCase
         $this->actingAs($admin)->post(route('admin.kelas.store'), [
             'tingkat' => 'V',
             'nama' => 'A',
-            'wali_kelas_id' => $teacher->id,
         ])->assertRedirectToRoute('admin.kelas.index');
         $class = Kelas::query()->where('nama', 'A')->firstOrFail();
 
@@ -302,8 +302,18 @@ class RaporDigitalFlowTest extends TestCase
             'tahun' => '2025/2026',
             'semester' => 'Ganjil',
             'aktif' => '1',
+            'mulai_pada' => '2025-07-01',
+            'berakhir_pada' => '2025-12-31',
         ])->assertRedirectToRoute('admin.tahun-ajaran.index');
         $schoolYear = TahunAjaran::query()->where('tahun', '2025/2026')->where('semester', 'Ganjil')->firstOrFail();
+
+        $this->actingAs($admin)->post(route('admin.kelas.riwayat-wali-kelas.store', $class), [
+            'guru_id' => $teacher->id,
+            'tahun_ajaran_id' => $schoolYear->id,
+            'mulai_pada' => '2025-07-01',
+            'alasan' => 'Penugasan wali untuk alur integrasi.',
+            'referensi_bukti' => 'TEST-INTEGRASI-001',
+        ])->assertRedirect(route('admin.kelas.edit', $class));
 
         $students = [];
 

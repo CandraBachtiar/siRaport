@@ -10,6 +10,8 @@ use App\Models\Pengampu;
 use App\Models\Penilaian;
 use App\Models\Siswa;
 use App\Models\TahunAjaran;
+use App\Models\User;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -19,16 +21,28 @@ class WaliKelasService
     public function __construct(
         private ScoreTrendService $trendService,
         private TujuanPembelajaranScoreService $outcomeService,
+        private HomeroomAuthorizationService $homeroomAuthorization,
     ) {}
 
     /** @return array<string, mixed> */
-    public function workspace(Guru $guru, ?int $classId = null, ?int $schoolYearId = null): array
-    {
-        $classes = $guru->kelasWali()
-            ->withCount('siswa')
-            ->orderBy('tingkat')
-            ->orderBy('nama')
-            ->get();
+    public function currentWorkspace(
+        Guru $guru,
+        User $actor,
+        ?int $classId = null,
+        ?int $schoolYearId = null,
+    ): array {
+        $classes = $this->homeroomAuthorization->classesForCurrentManagement($actor);
+
+        return $this->buildWorkspace($classes, $classId, $schoolYearId, $actor);
+    }
+
+    /** @param EloquentCollection<int, Kelas> $classes */
+    private function buildWorkspace(
+        EloquentCollection $classes,
+        ?int $classId,
+        ?int $schoolYearId,
+        User $actor,
+    ): array {
         $selectedClass = $classId === null || $classId === 0
             ? $classes->first()
             : $classes->firstWhere('id', $classId);
@@ -54,13 +68,36 @@ class WaliKelasService
 
         $students = $selectedClass === null
             ? new EloquentCollection
-            : Siswa::query()
-                ->where('kelas_id', $selectedClass->id)
-                ->orderBy('nama')
-                ->orderBy('id')
-                ->get();
-        $assignments = $this->assignments($selectedClass, $selectedSchoolYear, $students->pluck('id'));
-        $studentRows = $students->map(fn (Siswa $student): array => $this->studentRow($student, $assignments));
+            : $this->homeroomAuthorization->currentStudentsForManagement($actor, $selectedClass);
+        $analysisStudents = $selectedClass !== null && $selectedSchoolYear !== null
+            ? ($selectedSchoolYear->aktif
+                ? $this->homeroomAuthorization->studentsForCurrentPeriodRead(
+                    $actor,
+                    $selectedClass,
+                    $selectedSchoolYear,
+                    $students->modelKeys(),
+                )
+                : $this->homeroomAuthorization->studentsForWholePeriodRead(
+                    $actor,
+                    $selectedClass,
+                    $selectedSchoolYear,
+                    $students->modelKeys(),
+                ))
+            : new EloquentCollection;
+        $assignments = $this->assignments($selectedClass, $selectedSchoolYear, $analysisStudents->pluck('id'));
+        $studentRows = $analysisStudents->map(fn (Siswa $student): array => $this->studentRow($student, $assignments));
+        $rowsByStudentId = $studentRows->keyBy(fn (array $row): int => (int) $row['student']->id);
+        $studentDirectoryRows = $students->map(function (Siswa $student) use ($rowsByStudentId): array {
+            return $rowsByStudentId->get((int) $student->id) ?? [
+                'student' => $student,
+                'overallAverage' => null,
+                'missingScoreCount' => null,
+                'reportStatus' => 'Riwayat periode belum terverifikasi',
+                'readyToPrint' => false,
+                'allScoresComplete' => false,
+                'aggregateAuthorized' => false,
+            ];
+        });
         $attentionRows = $studentRows
             ->filter(fn (array $row): bool => $row['attentionReasons']->isNotEmpty())
             ->sortBy([
@@ -92,6 +129,7 @@ class WaliKelasService
             'selectedClass' => $selectedClass,
             'selectedSchoolYear' => $selectedSchoolYear,
             'students' => $students,
+            'studentDirectoryRows' => $studentDirectoryRows,
             'assignments' => $assignments,
             'studentRows' => $studentRows,
             'attentionRows' => $attentionRows,
@@ -141,15 +179,31 @@ class WaliKelasService
         return $this->subjectRow($assignment, $student);
     }
 
-    public function saveDescription(Pengampu $assignment, Siswa $student, string $content, string $status): ?Deskripsi
+    public function saveDescription(User $actor, Pengampu $assignment, Siswa $student, string $content, string $status): ?Deskripsi
     {
-        return DB::transaction(function () use ($assignment, $student, $content, $status): ?Deskripsi {
-            $assessmentIds = $assignment->penilaian()->orderBy('id')->pluck('id');
-            DB::table('tujuan_pembelajaran')->where('pengampu_id', $assignment->id)->orderBy('id')->lockForUpdate()->get();
-            DB::table('penilaian')->where('pengampu_id', $assignment->id)->orderBy('id')->lockForUpdate()->get();
-            DB::table('nilai')->whereIn('penilaian_id', $assessmentIds)->where('siswa_id', $student->id)->orderBy('id')->lockForUpdate()->get();
+        return DB::transaction(function () use ($actor, $assignment, $student, $content, $status): ?Deskripsi {
+            $lockedAssignment = Pengampu::query()->lockForUpdate()->findOrFail($assignment->id);
+            $lockedStudent = Siswa::query()->lockForUpdate()->findOrFail($student->id);
+            $class = Kelas::query()->lockForUpdate()->find($lockedAssignment->kelas_id);
+            $activePeriods = TahunAjaran::query()->where('aktif', true)->lockForUpdate()->get();
 
-            $summary = $this->subjectSummary($assignment, $student);
+            if (
+                $class === null
+                || (int) $lockedStudent->kelas_id !== (int) $lockedAssignment->kelas_id
+                || $activePeriods->count() !== 1
+                || (int) $activePeriods->first()->id !== (int) $lockedAssignment->tahun_ajaran_id
+                || ! $this->homeroomAuthorization
+                    ->forCurrentPeriodReportStudentManagement($actor, $class, $lockedStudent)->canManage
+            ) {
+                throw new AuthorizationException;
+            }
+
+            $assessmentIds = $lockedAssignment->penilaian()->orderBy('id')->pluck('id');
+            DB::table('tujuan_pembelajaran')->where('pengampu_id', $lockedAssignment->id)->orderBy('id')->lockForUpdate()->get();
+            DB::table('penilaian')->where('pengampu_id', $lockedAssignment->id)->orderBy('id')->lockForUpdate()->get();
+            DB::table('nilai')->whereIn('penilaian_id', $assessmentIds)->where('siswa_id', $lockedStudent->id)->orderBy('id')->lockForUpdate()->get();
+
+            $summary = $this->subjectSummary($lockedAssignment, $lockedStudent);
             $targetScore = $summary['description']?->nilai ?? $summary['referenceScore'];
 
             if (! $targetScore instanceof Nilai || ($status === 'tervalidasi' && ! $summary['isComplete'])) {
@@ -266,6 +320,7 @@ class WaliKelasService
             'allDescriptionsValidated' => $allDescriptionsValidated,
             'readyToPrint' => $readyToPrint,
             'reportStatus' => $readyToPrint ? 'Siap Dicetak' : ($allScoresComplete ? 'Perlu Ditinjau' : 'Belum Lengkap'),
+            'aggregateAuthorized' => true,
         ];
     }
 

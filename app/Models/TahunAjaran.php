@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['tahun', 'semester', 'aktif'])]
+#[Fillable(['tahun', 'semester', 'aktif', 'mulai_pada', 'berakhir_pada'])]
 class TahunAjaran extends Model
 {
     /** @use HasFactory<TahunAjaranFactory> */
@@ -26,6 +26,11 @@ class TahunAjaran extends Model
         return $this->hasMany(RiwayatPenempatanSiswa::class);
     }
 
+    public function riwayatWaliKelas(): HasMany
+    {
+        return $this->hasMany(RiwayatWaliKelas::class);
+    }
+
     /**
      * @return array<string, string>
      */
@@ -33,6 +38,8 @@ class TahunAjaran extends Model
     {
         return [
             'aktif' => 'boolean',
+            'mulai_pada' => 'date',
+            'berakhir_pada' => 'date',
         ];
     }
 }

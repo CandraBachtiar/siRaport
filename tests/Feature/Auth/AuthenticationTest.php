@@ -5,6 +5,7 @@ namespace Tests\Feature\Auth;
 use App\Models\Guru;
 use App\Models\Kelas;
 use App\Models\Pengampu;
+use App\Models\TahunAjaran;
 use App\Models\User;
 use Tests\Concerns\CreatesAdminTestSchema;
 use Tests\TestCase;
@@ -160,6 +161,11 @@ class AuthenticationTest extends TestCase
         $guru = Guru::factory()->for($guruUser)->create();
         $assignment = Pengampu::factory()->for($guru)->create();
         Kelas::factory()->create(['wali_kelas_id' => $guru->id]);
+        TahunAjaran::factory()->create([
+            'aktif' => true,
+            'mulai_pada' => '2026-07-01',
+            'berakhir_pada' => '2027-06-30',
+        ]);
 
         $mapelResponse = $this->actingAs($guruUser)->get(route('guru.penilaian.index', ['pengampu_id' => $assignment->id]));
         $mapelResponse->assertOk()

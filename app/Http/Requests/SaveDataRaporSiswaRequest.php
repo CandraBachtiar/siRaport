@@ -2,7 +2,6 @@
 
 namespace App\Http\Requests;
 
-use App\Models\Siswa;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 
@@ -10,11 +9,7 @@ class SaveDataRaporSiswaRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        $student = $this->route('siswa');
-        $guru = $this->user()?->guru;
-
-        return $student instanceof Siswa && $guru !== null
-            && $guru->kelasWali()->whereKey($student->kelas_id)->exists();
+        return $this->user()?->guru()->exists() ?? false;
     }
 
     public function rules(): array

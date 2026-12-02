@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\SaveDeskripsiRaporRequest;
 use App\Models\Pengampu;
 use App\Models\Siswa;
+use App\Models\TahunAjaran;
 use App\Services\GuruDashboardService;
+use App\Services\HomeroomAuthorizationService;
 use App\Services\WaliKelasService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -17,14 +19,16 @@ class DeskripsiRaporController extends Controller
     public function __construct(
         private WaliKelasService $waliKelasService,
         private GuruDashboardService $dashboardService,
+        private HomeroomAuthorizationService $homeroomAuthorization,
     ) {}
 
     public function index(Request $request): View
     {
         $user = $request->user();
         $guru = $user->guru()->firstOrFail();
-        $data = $this->waliKelasService->workspace(
+        $data = $this->waliKelasService->currentWorkspace(
             $guru,
+            $user,
             $request->integer('kelas_id') ?: null,
             $request->integer('tahun_ajaran_id') ?: null,
         );
@@ -61,6 +65,19 @@ class DeskripsiRaporController extends Controller
 
     public function update(SaveDeskripsiRaporRequest $request, Pengampu $pengampu, Siswa $siswa): RedirectResponse
     {
+        $class = $siswa->kelas;
+        $activePeriods = TahunAjaran::query()->where('aktif', true)->get();
+
+        abort_unless(
+            $class !== null
+                && (int) $siswa->kelas_id === (int) $pengampu->kelas_id
+                && $activePeriods->count() === 1
+                && (int) $pengampu->tahun_ajaran_id === (int) $activePeriods->first()->id
+                && $this->homeroomAuthorization
+                    ->forCurrentPeriodReportStudentManagement($request->user(), $class, $siswa)->canManage,
+            403,
+        );
+
         $summary = $this->waliKelasService->subjectSummary($pengampu, $siswa);
 
         if ($request->string('status')->toString() === 'tervalidasi' && ! $summary['isComplete']) {
@@ -68,6 +85,7 @@ class DeskripsiRaporController extends Controller
         }
 
         $description = $this->waliKelasService->saveDescription(
+            $request->user(),
             $pengampu,
             $siswa,
             $request->string('deskripsi_akhir')->trim()->toString(),

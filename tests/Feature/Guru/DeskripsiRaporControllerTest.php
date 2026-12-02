@@ -8,6 +8,8 @@ use App\Models\MataPelajaran;
 use App\Models\Nilai;
 use App\Models\Pengampu;
 use App\Models\Penilaian;
+use App\Models\RiwayatPenempatanSiswa;
+use App\Models\RiwayatWaliKelas;
 use App\Models\Siswa;
 use App\Models\TahunAjaran;
 use App\Models\TujuanPembelajaran;
@@ -78,6 +80,64 @@ class DeskripsiRaporControllerTest extends TestCase
             'nilai_id' => $score->id,
             'status' => 'tervalidasi',
             'validasi_fingerprint' => app(WaliKelasService::class)->subjectSummary($assignment, $student)['academicFingerprint'],
+        ]);
+    }
+
+    public function test_mid_period_successor_can_validate_but_former_master_wali_cannot(): void
+    {
+        $this->travelTo('2026-12-02 12:00:00');
+        [$user, $student, $assignment, $score] = $this->descriptionContext();
+        $currentTeacher = $user->guru()->firstOrFail();
+        $formerTeacher = Guru::factory()->create();
+        $class = $student->kelas;
+        $period = $assignment->tahunAjaran;
+        $class->update(['wali_kelas_id' => $formerTeacher->id]);
+        $period->update([
+            'tahun' => '2026/2027',
+            'mulai_pada' => '2026-07-01',
+            'berakhir_pada' => '2027-06-30',
+        ]);
+        $adminId = User::factory()->admin()->create()->id;
+
+        RiwayatWaliKelas::query()->create([
+            'kelas_id' => $class->id,
+            'guru_id' => $formerTeacher->id,
+            'tahun_ajaran_id' => $period->id,
+            'mulai_pada' => '2026-07-01',
+            'berakhir_pada' => '2026-11-01',
+            'dicatat_oleh' => $adminId,
+            'alasan' => 'Riwayat wali lama untuk test.',
+            'referensi_bukti' => 'SK-DESC-OLD',
+        ]);
+        RiwayatWaliKelas::query()->create([
+            'kelas_id' => $class->id,
+            'guru_id' => $currentTeacher->id,
+            'tahun_ajaran_id' => $period->id,
+            'mulai_pada' => '2026-11-02',
+            'dicatat_oleh' => $adminId,
+            'alasan' => 'Riwayat wali pengganti untuk test.',
+            'referensi_bukti' => 'SK-DESC-NEW',
+        ]);
+        RiwayatPenempatanSiswa::factory()->create([
+            'siswa_id' => $student->id,
+            'kelas_id' => $class->id,
+            'tahun_ajaran_id' => $period->id,
+            'mulai_pada' => '2026-07-01',
+        ]);
+
+        $this->actingAs($user)->put(route('guru.wali.deskripsi.update', [$assignment, $student]), [
+            'deskripsi_akhir' => 'Capaian semester dapat divalidasi wali pengganti aktif.',
+            'status' => 'tervalidasi',
+        ])->assertSessionHas('success', 'Deskripsi rapor berhasil divalidasi.');
+
+        $this->actingAs($formerTeacher->user)->put(route('guru.wali.deskripsi.update', [$assignment, $student]), [
+            'deskripsi_akhir' => 'Mantan wali tidak boleh memvalidasi deskripsi ini.',
+            'status' => 'draft',
+        ])->assertForbidden();
+        $this->assertDatabaseHas('deskripsi', [
+            'nilai_id' => $score->id,
+            'status' => 'tervalidasi',
+            'deskripsi_akhir' => 'Capaian semester dapat divalidasi wali pengganti aktif.',
         ]);
     }
 

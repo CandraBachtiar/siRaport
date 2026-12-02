@@ -2,12 +2,15 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\HomeroomAuthorizationService;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
-class EnsureGuruHasWaliKelasWorkspace
+class EnsureGuruHasCurrentHomeroomWorkspace
 {
+    public function __construct(private HomeroomAuthorizationService $authorization) {}
+
     /**
      * Handle an incoming request.
      *
@@ -15,9 +18,9 @@ class EnsureGuruHasWaliKelasWorkspace
      */
     public function handle(Request $request, Closure $next): Response
     {
-        $guru = $request->user()?->guru;
+        $user = $request->user();
 
-        if ($guru === null || ! $guru->kelasWali()->exists()) {
+        if ($user === null || $this->authorization->classesForCurrentManagement($user)->isEmpty()) {
             abort(403);
         }
 

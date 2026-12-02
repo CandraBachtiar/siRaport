@@ -7,6 +7,8 @@ use App\Http\Requests\StoreKelasRequest;
 use App\Http\Requests\UpdateKelasRequest;
 use App\Models\Guru;
 use App\Models\Kelas;
+use App\Models\RiwayatWaliKelas;
+use App\Models\TahunAjaran;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -39,13 +41,12 @@ class KelasController extends Controller
     {
         return view('admin.kelas.create', [
             'admin' => $request->user(),
-            'guruList' => $this->guruList(),
         ]);
     }
 
     public function store(StoreKelasRequest $request): RedirectResponse
     {
-        Kelas::create($request->validated());
+        Kelas::create($request->safe()->only(['tingkat', 'nama']));
 
         return redirect()
             ->route('admin.kelas.index')
@@ -54,16 +55,28 @@ class KelasController extends Controller
 
     public function edit(Request $request, Kelas $kelas): View
     {
+        $kelas->load('waliKelas.user');
+
         return view('admin.kelas.edit', [
             'admin' => $request->user(),
             'guruList' => $this->guruList(),
             'kelas' => $kelas,
+            'riwayatWaliKelas' => RiwayatWaliKelas::query()
+                ->with(['guru:id,nama', 'tahunAjaran:id,tahun,semester', 'audit.user:id,name'])
+                ->where('kelas_id', $kelas->id)
+                ->orderByDesc('mulai_pada')
+                ->orderByDesc('id')
+                ->get(),
+            'tahunAjaranList' => TahunAjaran::query()
+                ->orderByDesc('tahun')
+                ->orderBy('semester')
+                ->get(),
         ]);
     }
 
     public function update(UpdateKelasRequest $request, Kelas $kelas): RedirectResponse
     {
-        $kelas->update($request->validated());
+        $kelas->update($request->safe()->only(['tingkat', 'nama']));
 
         return redirect()
             ->route('admin.kelas.index')
@@ -89,6 +102,10 @@ class KelasController extends Controller
                 return 'riwayat';
             }
 
+            if (DB::table('riwayat_wali_kelas')->where('kelas_id', $lockedKelas->getKey())->exists()) {
+                return 'riwayat_wali';
+            }
+
             $lockedKelas->delete();
 
             return 'deleted';
@@ -110,6 +127,12 @@ class KelasController extends Controller
             return redirect()
                 ->route('admin.kelas.index')
                 ->with('error', 'Kelas tidak dapat dihapus karena tercatat dalam riwayat penempatan siswa.');
+        }
+
+        if ($result === 'riwayat_wali') {
+            return redirect()
+                ->route('admin.kelas.index')
+                ->with('error', 'Kelas tidak dapat dihapus karena tercatat dalam riwayat wali kelas.');
         }
 
         return redirect()

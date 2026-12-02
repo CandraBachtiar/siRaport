@@ -43,6 +43,8 @@ trait CreatesAdminTestSchema
             $table->string('tahun');
             $table->enum('semester', ['Ganjil', 'Genap']);
             $table->boolean('aktif')->default(false);
+            $table->date('mulai_pada')->nullable();
+            $table->date('berakhir_pada')->nullable();
             $table->unique(['tahun', 'semester'], 'tahun_ajaran_tahun_semester_unique');
             $table->timestamps();
         });
@@ -131,6 +133,7 @@ trait CreatesAdminTestSchema
             $table->unsignedSmallInteger('izin')->nullable();
             $table->unsignedSmallInteger('tanpa_keterangan')->nullable();
             $table->text('catatan_wali_kelas')->nullable();
+            $table->text('kokurikuler')->nullable();
             $table->enum('keputusan_kenaikan', ['naik', 'tidak_naik'])->nullable();
             $table->foreignId('keputusan_oleh')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
@@ -166,6 +169,31 @@ trait CreatesAdminTestSchema
             $table->index(['siswa_id', 'tahun_ajaran_id', 'mulai_pada'], 'rps_siswa_tahun_mulai_idx');
             $table->index(['siswa_id', 'mulai_pada', 'berakhir_pada'], 'rps_siswa_rentang_idx');
             $table->index(['kelas_id', 'tahun_ajaran_id'], 'rps_kelas_periode_idx');
+        });
+
+        Schema::create('riwayat_wali_kelas', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('kelas_id');
+            $table->foreignId('guru_id');
+            $table->foreignId('tahun_ajaran_id');
+            $table->date('mulai_pada');
+            $table->date('berakhir_pada')->nullable();
+            $table->foreignId('dicatat_oleh');
+            $table->text('alasan');
+            $table->string('referensi_bukti', 1000);
+            $table->timestamps();
+        });
+
+        Schema::create('riwayat_wali_kelas_audit', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('riwayat_wali_kelas_id');
+            $table->foreignId('user_id');
+            $table->string('aksi', 20);
+            $table->text('alasan');
+            $table->string('referensi_bukti', 1000);
+            $table->json('data_sebelum')->nullable();
+            $table->json('data_sesudah')->nullable();
+            $table->timestamps();
         });
     }
 }

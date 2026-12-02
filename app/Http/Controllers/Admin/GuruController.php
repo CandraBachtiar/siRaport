@@ -122,7 +122,8 @@ class GuruController extends Controller
                 ->findOrFail($guru->getKey());
 
             $isInUse = DB::table('pengampu')->where('guru_id', $lockedGuru->getKey())->exists()
-                || DB::table('kelas')->where('wali_kelas_id', $lockedGuru->getKey())->exists();
+                || DB::table('kelas')->where('wali_kelas_id', $lockedGuru->getKey())->exists()
+                || DB::table('riwayat_wali_kelas')->where('guru_id', $lockedGuru->getKey())->exists();
 
             if ($isInUse) {
                 return false;
