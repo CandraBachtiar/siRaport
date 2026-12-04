@@ -5,16 +5,13 @@ namespace App\Services;
 use App\Models\Deskripsi;
 use App\Models\Guru;
 use App\Models\Kelas;
-use App\Models\Nilai;
 use App\Models\Pengampu;
 use App\Models\Penilaian;
 use App\Models\Siswa;
 use App\Models\TahunAjaran;
 use App\Models\User;
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 
 class WaliKelasService
 {
@@ -107,7 +104,7 @@ class WaliKelasService
             ])
             ->values();
         $insufficientTrendCount = $studentRows->sum(fn (array $row): int => $row['subjects']
-            ->filter(fn (array $subject): bool => in_array($subject['trend']['label'], ['Belum ada data', 'Belum cukup data'], true))
+            ->filter(fn (array $subject): bool => in_array($subject['trend']['status'], ['insufficient_data', 'not_comparable'], true))
             ->count());
         $trendCount = $studentRows->sum(fn (array $row): int => $row['subjects']->count());
         $studentAverages = $studentRows->pluck('overallAverage')->filter(fn (?float $average): bool => $average !== null);
@@ -167,6 +164,7 @@ class WaliKelasService
             'mataPelajaran:id,kode,nama',
             'tahunAjaran:id,tahun,semester,aktif',
             'tujuanPembelajaran:id,pengampu_id,urutan,tujuan,kktp,metode_rekap',
+            'deskripsiRapor' => fn ($query) => $query->where('siswa_id', $student->id),
             'penilaian' => fn ($query) => $query
                 ->with(['nilai' => fn ($scoreQuery) => $scoreQuery
                     ->where('siswa_id', $student->id)
@@ -177,49 +175,6 @@ class WaliKelasService
         ]);
 
         return $this->subjectRow($assignment, $student);
-    }
-
-    public function saveDescription(User $actor, Pengampu $assignment, Siswa $student, string $content, string $status): ?Deskripsi
-    {
-        return DB::transaction(function () use ($actor, $assignment, $student, $content, $status): ?Deskripsi {
-            $lockedAssignment = Pengampu::query()->lockForUpdate()->findOrFail($assignment->id);
-            $lockedStudent = Siswa::query()->lockForUpdate()->findOrFail($student->id);
-            $class = Kelas::query()->lockForUpdate()->find($lockedAssignment->kelas_id);
-            $activePeriods = TahunAjaran::query()->where('aktif', true)->lockForUpdate()->get();
-
-            if (
-                $class === null
-                || (int) $lockedStudent->kelas_id !== (int) $lockedAssignment->kelas_id
-                || $activePeriods->count() !== 1
-                || (int) $activePeriods->first()->id !== (int) $lockedAssignment->tahun_ajaran_id
-                || ! $this->homeroomAuthorization
-                    ->forCurrentPeriodReportStudentManagement($actor, $class, $lockedStudent)->canManage
-            ) {
-                throw new AuthorizationException;
-            }
-
-            $assessmentIds = $lockedAssignment->penilaian()->orderBy('id')->pluck('id');
-            DB::table('tujuan_pembelajaran')->where('pengampu_id', $lockedAssignment->id)->orderBy('id')->lockForUpdate()->get();
-            DB::table('penilaian')->where('pengampu_id', $lockedAssignment->id)->orderBy('id')->lockForUpdate()->get();
-            DB::table('nilai')->whereIn('penilaian_id', $assessmentIds)->where('siswa_id', $lockedStudent->id)->orderBy('id')->lockForUpdate()->get();
-
-            $summary = $this->subjectSummary($lockedAssignment, $lockedStudent);
-            $targetScore = $summary['description']?->nilai ?? $summary['referenceScore'];
-
-            if (! $targetScore instanceof Nilai || ($status === 'tervalidasi' && ! $summary['isComplete'])) {
-                return null;
-            }
-
-            return Deskripsi::query()->updateOrCreate(
-                ['nilai_id' => $targetScore->id],
-                [
-                    'rekomendasi' => $summary['suggestion'],
-                    'deskripsi_akhir' => $content,
-                    'status' => $status,
-                    'validasi_fingerprint' => $status === 'tervalidasi' ? $summary['academicFingerprint'] : null,
-                ],
-            );
-        });
     }
 
     /** @param Collection<int, int> $studentIds */
@@ -244,6 +199,9 @@ class WaliKelasService
                     ->orderBy('tanggal')
                     ->orderBy('urutan')
                     ->orderBy('id'),
+                'deskripsiRapor' => fn ($query) => $query
+                    ->whereIn('siswa_id', $studentIds)
+                    ->orderBy('siswa_id'),
             ])
             ->orderBy('mata_pelajaran_id')
             ->get()
@@ -260,7 +218,9 @@ class WaliKelasService
         $belowKktpCategoryCount = $subjects->sum('belowKktpCategoryCount');
         $missingScoreCount = $subjects->sum('missingCount');
         $unclassifiedAssessmentCount = $subjects->where('hasUnclassifiedAssessments', true)->count();
-        $decliningSubjectCount = $subjects->where('trend.label', 'Menurun')->count();
+        $decliningSubjectCount = $subjects
+            ->filter(fn (array $subject): bool => in_array($subject['trend']['status'], ['decreasing', 'declining_after_increase'], true))
+            ->count();
         $attentionReasons = collect();
 
         if ($belowKktpCount > 0) {
@@ -287,7 +247,7 @@ class WaliKelasService
         }
 
         $insufficientTrendSubjectCount = $subjects
-            ->filter(fn (array $subject): bool => in_array($subject['trend']['label'], ['Belum ada data', 'Belum cukup data'], true))
+            ->filter(fn (array $subject): bool => in_array($subject['trend']['status'], ['insufficient_data', 'not_comparable'], true))
             ->count();
 
         if ($attentionReasons->isNotEmpty() && $insufficientTrendSubjectCount > 0) {
@@ -339,13 +299,22 @@ class WaliKelasService
         $filledScores = $scoreEntries->whereNotNull('value');
         $values = $filledScores->pluck('value');
         $average = $this->average($filledScores);
-        $descriptions = $filledScores
+        $legacyDescriptions = $filledScores
             ->pluck('score.deskripsi')
             ->filter()
-            ->sortByDesc('updated_at');
-        $description = $descriptions->first();
+            ->filter(fn (Deskripsi $description): bool => $description->siswa_id === null || $description->pengampu_id === null)
+            ->sortBy('id')
+            ->values();
+        $description = $assignment->deskripsiRapor->firstWhere('siswa_id', $student->id);
         $referenceScore = $filledScores->last()['score'] ?? null;
-        $trend = $this->trendService->summarize($values);
+        $trendPoints = $scoreEntries->map(fn (array $entry): array => [
+            'assessmentId' => $entry['assessment']->id,
+            'date' => $entry['assessment']->tanggal,
+            'order' => $entry['assessment']->urutan,
+            'scope' => $assignment->id,
+            'score' => $entry['value'],
+        ]);
+        $trend = $this->trendService->summarize($trendPoints);
         $missingCount = max($assignment->penilaian->count() - $filledScores->count(), 0);
         $goalSummaries = $this->outcomeService->summarize($assignment->tujuanPembelajaran, collect([$student]), $assignment->penilaian);
         $sumativeCategories = $goalSummaries->flatMap(fn (array $goal): Collection => $goal['categories']->filter(fn (array $category): bool => ! $category['isFormative']));
@@ -376,20 +345,26 @@ class WaliKelasService
                     'metode_rekap' => $goal->metode_rekap,
                 ])->all(),
             'assessments' => $assignment->penilaian
-                ->filter(fn (Penilaian $assessment): bool => $assessment->tujuan_pembelajaran_id === null || $assessment->kategori_asesmen !== Penilaian::KATEGORI_FORMATIF)
                 ->map(fn (Penilaian $assessment): array => [
                     'id' => $assessment->id,
                     'tp_id' => $assessment->tujuan_pembelajaran_id,
                     'kategori' => $assessment->kategori_asesmen,
+                    'tanggal' => $assessment->tanggal?->toDateString(),
+                    'urutan' => (int) $assessment->urutan,
                     'nilai' => $assessment->nilai->firstWhere('siswa_id', $student->id)?->nilai === null
                         ? null
                         : (string) $assessment->nilai->firstWhere('siswa_id', $student->id)->nilai,
                 ])->all(),
         ];
         $academicFingerprint = hash('sha256', json_encode($academicSnapshot, JSON_THROW_ON_ERROR));
+        $descriptionFingerprint = $description?->fingerprint_akademik ?? $description?->validasi_fingerprint;
         $descriptionIsCurrent = $description?->status === 'tervalidasi'
             && $description->validasi_fingerprint !== null
-            && hash_equals($description->validasi_fingerprint, $academicFingerprint);
+            && hash_equals($description->validasi_fingerprint, $academicFingerprint)
+            && $descriptionFingerprint !== null
+            && hash_equals($descriptionFingerprint, $academicFingerprint);
+        $descriptionSourceIsCurrent = $descriptionFingerprint !== null
+            && hash_equals($descriptionFingerprint, $academicFingerprint);
         $hasUnclassifiedAssessments = $assignment->penilaian->contains(fn (Penilaian $assessment): bool => $assessment->tujuan_pembelajaran_id === null)
             || $goalSummaries->contains(fn (array $goal): bool => $goal['unclassifiedAssessments']->isNotEmpty());
         $isComplete = $hasSumativeOutcomes
@@ -412,6 +387,8 @@ class WaliKelasService
             'trend' => $trend,
             'description' => $description,
             'descriptionIsCurrent' => $descriptionIsCurrent,
+            'descriptionSourceIsCurrent' => $descriptionSourceIsCurrent,
+            'legacyDescriptions' => $legacyDescriptions,
             'academicFingerprint' => $academicFingerprint,
             'referenceScore' => $referenceScore,
             'calculationMode' => 'Ringkasan nilai tugas terisi; bukan nilai akhir',
@@ -458,72 +435,104 @@ class WaliKelasService
     /** @param array<string, mixed> $summary */
     private function suggestion(Siswa $student, array $summary): string
     {
-        $subjectName = $summary['assignment']->mataPelajaran->nama;
+        $achievedCompetencies = [];
+        $competenciesToStrengthen = [];
+        $mixedCompetencies = [];
+        $partiallyObservedCompetencies = [];
+        $incompleteCompetencies = [];
 
-        if (! $summary['hasSumativeOutcomes']) {
-            return 'Belum ada hasil sumatif per TP yang dapat digunakan untuk menyusun deskripsi '.$student->nama.' pada '.$subjectName.'.';
-        }
+        foreach ($summary['goalSummaries'] as $goalSummary) {
+            $sumativeCategories = $goalSummary['categories']->filter(fn (array $category): bool => ! $category['isFormative']);
 
-        $strongest = collect();
-        $needsImprovement = collect();
-        $insufficientCategories = collect();
+            if ($sumativeCategories->isEmpty()) {
+                continue;
+            }
 
-        foreach ($summary['goalSummaries'] as $goal) {
-            foreach ($goal['categories'] as $category) {
-                if ($category['isFormative']) {
-                    continue;
-                }
+            $results = $sumativeCategories
+                ->map(fn (array $category): array => $category['rows']->get($student->id))
+                ->values();
+            $achievedCount = $results->filter(fn (array $result): bool => $result['attainment'] === true)->count();
+            $belowCount = $results->filter(fn (array $result): bool => $result['attainment'] === false)->count();
+            $uncertainCount = $results->count() - $achievedCount - $belowCount;
+            $competency = trim((string) $goalSummary['goal']->tujuan);
 
-                $result = $category['rows']->get($student->id);
-                $label = 'TP '.$goal['goal']->urutan.' ('.$goal['goal']->tujuan.')';
+            if ($competency === '') {
+                $competency = 'kompetensi terkait';
+            }
 
-                if ($result['isComplete'] && $result['attainment'] === true) {
-                    $strongest->push(['label' => $label, 'score' => $result['score']]);
-                } elseif ($result['isComplete'] && $result['attainment'] === false) {
-                    $needsImprovement->push($label);
-                } else {
-                    $insufficientCategories->push($label);
-                }
+            if ($belowCount > 0 && $achievedCount > 0) {
+                $mixedCompetencies[] = $competency;
+            } elseif ($belowCount > 0) {
+                $competenciesToStrengthen[] = $competency;
+            } elseif ($uncertainCount === 0 && $achievedCount > 0) {
+                $achievedCompetencies[] = $competency;
+            } elseif ($achievedCount > 0 && $uncertainCount > 0) {
+                $partiallyObservedCompetencies[] = $competency;
+            }
+
+            if ($uncertainCount > 0 && ! ($belowCount === 0 && $achievedCount > 0)) {
+                $incompleteCompetencies[] = $competency;
             }
         }
 
         $parts = [];
-        if ($strongest->isNotEmpty()) {
-            $highestScore = $strongest->max('score');
-            $labels = $strongest->where('score', $highestScore)->pluck('label')->implode(', ');
-            $parts[] = 'Capaian terkuat: '.$labels.' ('.$highestScore.').';
+
+        if (! $summary['hasSumativeOutcomes']) {
+            $parts[] = 'Belum tersedia hasil penilaian kompetensi yang cukup untuk merangkum capaian.';
+        } elseif ($achievedCompetencies !== []) {
+            $parts[] = 'Ananda telah memenuhi kriteria yang ditetapkan pada kompetensi: '.$this->formatCompetencyList($achievedCompetencies).'.';
         }
 
-        if ($needsImprovement->isNotEmpty()) {
-            $parts[] = 'Perlu ditingkatkan: '.implode(', ', $needsImprovement->all()).' karena hasil sumatif belum mencapai KKTP.';
-        } elseif ($strongest->isNotEmpty()) {
-            $parts[] = 'Seluruh capaian sumatif yang lengkap telah mencapai KKTP; tidak ada bagian yang ditandai belum tuntas.';
+        if ($competenciesToStrengthen !== []) {
+            $parts[] = 'Kompetensi yang masih perlu diperkuat berdasarkan hasil penilaian: '.$this->formatCompetencyList($competenciesToStrengthen).'.';
         }
 
-        if ($parts === []) {
-            $parts[] = 'Data sumatif per TP belum cukup untuk menyusun rekomendasi capaian.';
+        if ($mixedCompetencies !== []) {
+            $parts[] = 'Pada kompetensi '.$this->formatCompetencyList($mixedCompetencies).', sebagian hasil penilaian telah memenuhi kriteria dan sebagian lainnya masih perlu diperkuat.';
         }
 
-        if ($insufficientCategories->isNotEmpty()) {
-            $parts[] = 'Hasil belum lengkap untuk: '.implode(', ', $insufficientCategories->unique()->all()).'.';
+        if ($partiallyObservedCompetencies !== []) {
+            $parts[] = 'Pada kompetensi '.$this->formatCompetencyList($partiallyObservedCompetencies).', sebagian hasil penilaian telah memenuhi kriteria, tetapi hasil lainnya belum lengkap sehingga capaian keseluruhan belum dapat disimpulkan.';
         }
+
+        if ($incompleteCompetencies !== []) {
+            $parts[] = 'Hasil penilaian pada kompetensi '.$this->formatCompetencyList($incompleteCompetencies).' belum lengkap atau kriterianya belum dapat ditentukan; ketercapaiannya belum dapat disimpulkan.';
+        }
+
+        $parts[] = $this->trendDescription($summary['trend']);
 
         if ($summary['hasUnclassifiedAssessments']) {
-            $parts[] = 'Ada penilaian yang belum dipetakan ke TP atau kategori dan perlu ditinjau.';
-        }
-
-        if ($summary['trend']['label'] === 'Meningkat') {
-            $parts[] = 'Perkembangan nilai terbaru menunjukkan tren meningkat.';
-        } elseif ($summary['trend']['label'] === 'Menurun') {
-            $parts[] = 'Perkembangan nilai terbaru perlu dipantau karena menunjukkan tren menurun.';
-        } elseif ($summary['trend']['label'] === 'Stabil') {
-            $parts[] = 'Capaian nilai relatif stabil dari penilaian sebelumnya.';
+            $parts[] = 'Sebagian hasil penilaian belum terhubung dengan kompetensi atau kategori yang sesuai, sehingga tidak digunakan untuk merangkum capaian.';
         }
 
         if ($summary['missingCount'] > 0) {
-            $parts[] = $summary['missingCount'].' nilai tugas belum diisi; periksa kemungkinan susulan sebelum deskripsi divalidasi.';
+            $parts[] = 'Nilai dari '.$summary['missingCount'].' penilaian belum tersedia; tinjau kelengkapannya.';
         }
 
-        return implode(' ', $parts);
+        return implode(' ', array_filter($parts));
+    }
+
+    /** @param array<string, mixed> $trend */
+    private function trendDescription(array $trend): string
+    {
+        return match ($trend['status']) {
+            'increasing' => 'Nilai pada penilaian yang tersedia menunjukkan peningkatan.',
+            'decreasing' => 'Nilai pada penilaian terbaru cenderung lebih rendah dibandingkan nilai awal.',
+            'stable' => 'Nilai pada penilaian yang tersedia relatif konsisten.',
+            'volatile' => 'Nilai berubah naik dan turun pada beberapa penilaian, sehingga belum menunjukkan arah yang konsisten.',
+            'recovering_after_decline' => 'Setelah sempat menurun, nilai pada penilaian berikutnya kembali meningkat.',
+            'declining_after_increase' => 'Setelah meningkat, nilai pada penilaian berikutnya menurun dan perlu dipantau.',
+            'insufficient_data' => $trend['scoreCount'] === 0
+                ? 'Belum tersedia nilai valid untuk menggambarkan perkembangan belajar.'
+                : 'Jumlah nilai valid belum cukup untuk menyimpulkan perkembangan belajar.',
+            'not_comparable' => 'Perkembangan belajar belum dapat disimpulkan karena tanggal atau cakupan data tidak dapat dibandingkan secara konsisten.',
+            default => 'Perkembangan belajar belum dapat disimpulkan dari data yang tersedia.',
+        };
+    }
+
+    /** @param array<int, string> $competencies */
+    private function formatCompetencyList(array $competencies): string
+    {
+        return implode(', ', array_map(fn (string $competency): string => '“'.$competency.'”', array_values(array_unique($competencies))));
     }
 }

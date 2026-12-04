@@ -46,4 +46,9 @@ class Pengampu extends Model
     {
         return $this->hasMany(TujuanPembelajaran::class)->orderBy('urutan');
     }
+
+    public function deskripsiRapor(): HasMany
+    {
+        return $this->hasMany(Deskripsi::class);
+    }
 }

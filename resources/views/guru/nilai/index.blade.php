@@ -4,6 +4,12 @@
 
 @section('content')
     <section class="mx-auto max-w-7xl">
+        @if ($analysisReturnUrl)
+            <a href="{{ $analysisReturnUrl }}" class="rk-button rk-button-secondary mb-5 inline-flex items-center gap-2" data-analysis-return-link>
+                <svg class="size-4" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m11 17-5-5 5-5M6 12h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                Kembali ke Analisis Nilai
+            </a>
+        @endif
         <div><p class="text-sm font-semibold text-emerald-600">Pembelajaran</p><h1 class="mt-2 text-3xl font-extrabold tracking-tight text-[#102d4b]">Input Nilai</h1><p class="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Pilih periode, mata pelajaran, kelas, dan penilaian, lalu simpan seluruh nilai dalam satu tabel.</p></div>
 
         <form method="GET" action="{{ route('guru.nilai.index') }}" class="mt-8 grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-2 xl:grid-cols-4" data-score-filter-form>
@@ -64,6 +70,12 @@
             <form method="POST" action="{{ route('guru.nilai.update', $selectedAssessment) }}" class="mt-4" data-loading-form>
                 @csrf
                 @method('PUT')
+                @if ($analysisReturnUrl)
+                    <input type="hidden" name="return_to" value="analysis">
+                    @if ($analysisReturnStudentId !== null)
+                        <input type="hidden" name="analysis_siswa_id" value="{{ $analysisReturnStudentId }}">
+                    @endif
+                @endif
                 <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                     <div class="overflow-x-auto">
                         <table class="min-w-full divide-y divide-slate-200 text-left text-sm">

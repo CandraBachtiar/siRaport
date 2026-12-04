@@ -22,6 +22,7 @@ class AccountSettingsTest extends TestCase
     public function test_guest_cannot_view_or_update_account_password(): void
     {
         $this->get(route('akun.edit'))->assertRedirectToRoute('login');
+        $this->get(route('akun.password.edit'))->assertRedirectToRoute('login');
         $this->put(route('akun.password.update'))->assertRedirectToRoute('login');
     }
 
@@ -50,12 +51,18 @@ class AccountSettingsTest extends TestCase
         Guru::factory()->for($guruUser)->create();
 
         $this->actingAs($guruUser)
-            ->get(route('akun.edit'))
+            ->get(route('akun.password.edit', ['workspace' => 'mapel']))
             ->assertOk()
             ->assertViewIs('account.settings')
             ->assertSee('Guru Mapel')
             ->assertSee('guru@example.test')
-            ->assertSee('Pengaturan Akun');
+            ->assertSee('Ubah Password')
+            ->assertSee('action="'.route('akun.password.update').'"', false)
+            ->assertSee('name="current_password"', false)
+            ->assertSee('name="password"', false)
+            ->assertSee('name="password_confirmation"', false)
+            ->assertSee('name="_token"', false)
+            ->assertSee('name="workspace" value="mapel"', false);
     }
 
     public function test_password_update_requires_the_current_password(): void
@@ -114,7 +121,7 @@ class AccountSettingsTest extends TestCase
                 'password' => 'password-baru-123',
                 'password_confirmation' => 'password-baru-123',
             ])
-            ->assertRedirectToRoute('akun.edit')
+            ->assertRedirectToRoute('akun.password.edit')
             ->assertSessionHas('success', 'Password berhasil diperbarui.');
 
         $updatedPassword = $guruUser->fresh()->password;
@@ -122,5 +129,35 @@ class AccountSettingsTest extends TestCase
         $this->assertNotSame('password-baru-123', $updatedPassword);
         $this->assertTrue(Hash::check('password-baru-123', $updatedPassword));
         $this->assertFalse(Hash::check('password-lama', $updatedPassword));
+        $this->assertSame('guru', $guruUser->fresh()->role);
+
+        $this->post(route('logout'));
+        $this->post(route('login.store'), [
+            'email' => $guruUser->email,
+            'password' => 'password-baru-123',
+        ])->assertRedirectToRoute('guru.dashboard');
+        $this->assertAuthenticatedAs($guruUser->fresh());
+    }
+
+    public function test_password_update_changes_only_authenticated_users_password(): void
+    {
+        $guruUser = User::factory()->guru()->create(['password' => 'password-lama']);
+        $guru = Guru::factory()->for($guruUser)->create(['nama' => 'Guru Tetap']);
+        $otherUser = User::factory()->admin()->create(['password' => 'password-admin']);
+
+        $this->actingAs($guruUser)->put(route('akun.password.update'), [
+            'user_id' => $otherUser->id,
+            'role' => 'admin',
+            'current_password' => 'password-lama',
+            'password' => 'password-baru-123',
+            'password_confirmation' => 'password-baru-123',
+        ])->assertRedirectToRoute('akun.password.edit');
+
+        $this->assertTrue(Hash::check('password-baru-123', $guruUser->fresh()->password));
+        $this->assertSame('guru', $guruUser->fresh()->role);
+        $this->assertSame($guru->id, $guruUser->fresh()->guru->id);
+        $this->assertSame('Guru Tetap', $guruUser->fresh()->guru->nama);
+        $this->assertTrue(Hash::check('password-admin', $otherUser->fresh()->password));
+        $this->assertSame('admin', $otherUser->fresh()->role);
     }
 }

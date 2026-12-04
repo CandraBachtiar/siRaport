@@ -68,11 +68,18 @@ class RaporDigitalFlowTest extends TestCase
 
         $description = 'Menunjukkan pemahaman yang berkembang dan dapat menerapkan konsep pecahan dengan baik.';
         $this->actingAs($context['teacherUser'])
-            ->put(route('guru.wali.deskripsi.update', [$context['assignment'], $student]), [
+            ->put(route('guru.mapel.deskripsi.update', [$context['assignment'], $student]), [
                 'deskripsi_akhir' => $description,
-                'status' => 'tervalidasi',
+                'aksi' => 'kirim',
             ])
             ->assertRedirect()
+            ->assertSessionHas('success', 'Deskripsi berhasil dikirim kepada Wali Kelas.');
+
+        $this->actingAs($context['teacherUser'])
+            ->put(route('guru.wali.deskripsi.update', [$context['assignment'], $student]), [
+                'deskripsi_akhir' => $description,
+                'aksi' => 'validasi',
+            ])
             ->assertSessionHas('success', 'Deskripsi rapor berhasil divalidasi.');
 
         $report = $this->actingAs($context['teacherUser'])->get(route('guru.wali.rapor.show', [
@@ -153,12 +160,18 @@ class RaporDigitalFlowTest extends TestCase
         $this->assertMatchesRegularExpression('/1\/2\s+asesmen terisi/s', $analysis->getContent());
 
         $this->actingAs($context['teacherUser'])
+            ->put(route('guru.mapel.deskripsi.update', [$context['assignment'], $student]), [
+                'deskripsi_akhir' => 'Deskripsi tidak boleh tervalidasi sebelum semua nilai terisi.',
+                'aksi' => 'kirim',
+            ])
+            ->assertSessionHas('success', 'Deskripsi berhasil dikirim kepada Wali Kelas.');
+
+        $this->actingAs($context['teacherUser'])
             ->put(route('guru.wali.deskripsi.update', [$context['assignment'], $student]), [
                 'deskripsi_akhir' => 'Deskripsi tidak boleh tervalidasi sebelum semua nilai terisi.',
-                'status' => 'tervalidasi',
+                'aksi' => 'validasi',
             ])
-            ->assertRedirect()
-            ->assertSessionHas('error', 'Lengkapi seluruh nilai mata pelajaran sebelum memvalidasi deskripsi.');
+            ->assertSessionHasErrors('aksi');
 
         $report = $this->actingAs($context['teacherUser'])->get(route('guru.wali.rapor.show', [
             'siswa' => $student,
@@ -185,7 +198,12 @@ class RaporDigitalFlowTest extends TestCase
             'tahun_ajaran_id' => $context['schoolYear']->id,
         ]))->assertSessionHas('error', 'Rapor belum dapat dicetak: nilai belum lengkap dan deskripsi belum divalidasi.');
 
-        $this->assertDatabaseMissing('deskripsi', ['deskripsi_akhir' => 'Deskripsi tidak boleh tervalidasi sebelum semua nilai terisi.']);
+        $this->assertDatabaseHas('deskripsi', [
+            'siswa_id' => $student->id,
+            'pengampu_id' => $context['assignment']->id,
+            'deskripsi_akhir' => 'Deskripsi tidak boleh tervalidasi sebelum semua nilai terisi.',
+            'status' => 'menunggu_tinjauan',
+        ]);
         $this->assertDatabaseMissing('nilai', ['siswa_id' => $otherStudent->id, 'penilaian_id' => $firstAssessment->id]);
     }
 
@@ -253,7 +271,7 @@ class RaporDigitalFlowTest extends TestCase
 
         $this->actingAs($otherTeacher->user)->put(route('guru.wali.deskripsi.update', [$context['assignment'], $student]), [
             'deskripsi_akhir' => 'Pengguna ini tidak memiliki penugasan wali untuk kelas siswa.',
-            'status' => 'draft',
+            'aksi' => 'validasi',
         ])->assertForbidden();
 
         $this->assertDatabaseMissing('nilai', ['siswa_id' => $student->id, 'penilaian_id' => $assessment->id]);

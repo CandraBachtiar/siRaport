@@ -36,8 +36,6 @@ final class V3DConcurrencyHarness
 {
     private const TARGET_DATABASE = 'raporku_v3_concurrency';
 
-    private const ALLOWED_INITIAL_DATABASES = ['rapor_digital'];
-
     public static function runCommand(string $command, array $arguments): never
     {
         if ($command === 'worker') {
@@ -116,8 +114,14 @@ final class V3DConcurrencyHarness
     private static function connectToTarget(): object
     {
         $configuredDatabase = config('database.connections.mysql.database');
+        $configuredHost = config('database.connections.mysql.host');
+        $configuredPort = config('database.connections.mysql.port');
 
-        if (! in_array($configuredDatabase, self::ALLOWED_INITIAL_DATABASES, true)) {
+        if (
+            $configuredDatabase !== self::TARGET_DATABASE
+            || $configuredHost !== '127.0.0.1'
+            || (int) $configuredPort !== 3306
+        ) {
             throw new RuntimeException('Configured DB guard failed.');
         }
 
@@ -963,10 +967,6 @@ final class V3DConcurrencyHarness
             throw new RuntimeException('Unexpected active InnoDB transaction before focused test.');
         }
 
-        config(['database.connections.mysql.database' => self::ALLOWED_INITIAL_DATABASES[0]]);
-        DB::purge('mysql');
-        DB::setDefaultConnection('mysql');
-
         $context = self::makeDecisionFixture('C09-promotion-lock', true, false, false, 'naik');
         Carbon::setTestNow($context['test_now']);
         $sourcePlacement = RiwayatPenempatanSiswa::query()
@@ -1619,6 +1619,7 @@ try {
     fwrite(STDERR, json_encode([
         'status' => 'HARNESS_ERROR',
         'exception' => $exception::class,
+        'diagnostic' => $exception instanceof RuntimeException ? $exception->getMessage() : null,
     ], JSON_UNESCAPED_SLASHES).PHP_EOL);
     exit(1);
 }

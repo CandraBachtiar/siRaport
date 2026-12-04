@@ -8,6 +8,7 @@ use App\Models\Pengampu;
 use App\Models\Penilaian;
 use App\Models\Siswa;
 use App\Models\User;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -85,12 +86,38 @@ class GuruScoreService
                 );
             }
 
-            $deletedCount = $clearedStudentIds === []
-                ? 0
+            $scoresToClear = $clearedStudentIds === []
+                ? collect()
                 : Nilai::query()
                     ->where('penilaian_id', $assessment->id)
                     ->whereIn('siswa_id', $clearedStudentIds)
-                    ->delete();
+                    ->lockForUpdate()
+                    ->get(['id']);
+
+            if ($scoresToClear->isNotEmpty()) {
+                $scoreIds = $scoresToClear->modelKeys();
+                $hasAmbiguousLegacyDescription = DB::table('deskripsi')
+                    ->whereIn('nilai_id', $scoreIds)
+                    ->where(function (Builder $query): void {
+                        $query->whereNull('siswa_id')->orWhereNull('pengampu_id');
+                    })
+                    ->exists();
+
+                if ($hasAmbiguousLegacyDescription) {
+                    throw ValidationException::withMessages([
+                        'nilai' => 'Nilai tidak dapat dikosongkan karena masih memiliki deskripsi lama yang belum dipetakan. Tinjau kandidat deskripsi terlebih dahulu.',
+                    ]);
+                }
+
+                DB::table('deskripsi')->whereIn('nilai_id', $scoreIds)->update([
+                    'nilai_id' => null,
+                    'updated_at' => now(),
+                ]);
+            }
+
+            $deletedCount = $scoresToClear->isEmpty()
+                ? 0
+                : Nilai::query()->whereIn('id', $scoresToClear->modelKeys())->delete();
 
             return count($rows) + $deletedCount;
         });

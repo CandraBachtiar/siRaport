@@ -3,12 +3,12 @@
 namespace App\Http\Controllers\Guru;
 
 use App\Http\Controllers\Controller;
-use App\Http\Requests\SaveDeskripsiRaporRequest;
+use App\Http\Requests\ReviewDeskripsiRequest;
+use App\Models\Deskripsi;
 use App\Models\Pengampu;
 use App\Models\Siswa;
-use App\Models\TahunAjaran;
+use App\Services\DeskripsiWorkflowService;
 use App\Services\GuruDashboardService;
-use App\Services\HomeroomAuthorizationService;
 use App\Services\WaliKelasService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -19,7 +19,7 @@ class DeskripsiRaporController extends Controller
     public function __construct(
         private WaliKelasService $waliKelasService,
         private GuruDashboardService $dashboardService,
-        private HomeroomAuthorizationService $homeroomAuthorization,
+        private DeskripsiWorkflowService $workflowService,
     ) {}
 
     public function index(Request $request): View
@@ -63,46 +63,27 @@ class DeskripsiRaporController extends Controller
         ]);
     }
 
-    public function update(SaveDeskripsiRaporRequest $request, Pengampu $pengampu, Siswa $siswa): RedirectResponse
+    public function update(ReviewDeskripsiRequest $request, Pengampu $pengampu, Siswa $siswa): RedirectResponse
     {
-        $class = $siswa->kelas;
-        $activePeriods = TahunAjaran::query()->where('aktif', true)->get();
-
-        abort_unless(
-            $class !== null
-                && (int) $siswa->kelas_id === (int) $pengampu->kelas_id
-                && $activePeriods->count() === 1
-                && (int) $pengampu->tahun_ajaran_id === (int) $activePeriods->first()->id
-                && $this->homeroomAuthorization
-                    ->forCurrentPeriodReportStudentManagement($request->user(), $class, $siswa)->canManage,
-            403,
-        );
-
-        $summary = $this->waliKelasService->subjectSummary($pengampu, $siswa);
-
-        if ($request->string('status')->toString() === 'tervalidasi' && ! $summary['isComplete']) {
-            return back()->withInput()->with('error', 'Lengkapi seluruh nilai mata pelajaran sebelum memvalidasi deskripsi.');
-        }
-
-        $description = $this->waliKelasService->saveDescription(
+        $validated = $request->validated();
+        $description = $this->workflowService->reviewAsHomeroom(
             $request->user(),
             $pengampu,
             $siswa,
-            $request->string('deskripsi_akhir')->trim()->toString(),
-            $request->string('status')->toString(),
+            trim($validated['deskripsi_akhir']),
+            $validated['aksi'],
+            $validated['catatan_revisi'] ?? null,
         );
-
-        if ($description === null) {
-            return back()->withInput()->with('error', 'Deskripsi belum dapat disimpan karena siswa belum memiliki nilai pada mata pelajaran ini.');
-        }
 
         return redirect()->route('guru.wali.deskripsi.index', [
             'kelas_id' => $pengampu->kelas_id,
             'tahun_ajaran_id' => $pengampu->tahun_ajaran_id,
             'siswa_id' => $siswa->id,
             'pengampu_id' => $pengampu->id,
-        ])->with('success', $description->status === 'tervalidasi'
-            ? 'Deskripsi rapor berhasil divalidasi.'
-            : 'Draf deskripsi rapor berhasil disimpan.');
+        ])->with('success', match ($description->status) {
+            Deskripsi::STATUS_TERVALIDASI => 'Deskripsi rapor berhasil divalidasi.',
+            Deskripsi::STATUS_PERLU_REVISI => 'Deskripsi berhasil dikembalikan kepada Guru Mapel.',
+            default => 'Koreksi deskripsi berhasil disimpan.',
+        });
     }
 }

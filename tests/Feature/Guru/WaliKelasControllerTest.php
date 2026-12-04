@@ -500,14 +500,14 @@ class WaliKelasControllerTest extends TestCase
         $teacherResponse->assertOk()
             ->assertSee('Penilaian 5')
             ->assertViewHas('studentAnalysis', fn (array $analysis): bool => $analysis['series']->pluck('value')->all() === [0.0, 100.0, 100.0, 70.0, 90.0]
-                && $analysis['trend']['label'] === 'Meningkat'
-                && $analysis['trend']['difference'] === 30.0);
+                && $analysis['trend']['label'] === 'Fluktuatif'
+                && $analysis['trend']['difference'] === 90.0);
         $waliResponse->assertOk()
             ->assertSee('Periode analisis: '.$year->tahun)
             ->assertViewHas('studentRow', function (array $row): bool {
                 $this->assertSame([0.0, 100.0, 100.0, 70.0, 90.0], $row['progressSeries']->pluck('value')->all());
-                $this->assertSame('Meningkat', $row['subjects']->first()['trend']['label']);
-                $this->assertSame(30.0, $row['subjects']->first()['trend']['difference']);
+                $this->assertSame('Fluktuatif', $row['subjects']->first()['trend']['label']);
+                $this->assertSame(90.0, $row['subjects']->first()['trend']['difference']);
 
                 return true;
             });
@@ -729,6 +729,48 @@ class WaliKelasControllerTest extends TestCase
             ->assertDontSee('0 nilai belum lengkap.');
         $this->assertMatchesRegularExpression('/<dd[^>]*>\s*VIII\s+C\s*<\/dd>/s', $response->getContent());
         $this->assertMatchesRegularExpression('/Deskripsi rapor belum divalidasi untuk\s+seluruh mata pelajaran\./s', $response->getContent());
+    }
+
+    public function test_report_preview_preserves_paragraph_breaks_in_the_saved_description(): void
+    {
+        $user = User::factory()->guru()->create();
+        $guru = Guru::factory()->for($user)->create();
+        $class = Kelas::factory()->create(['wali_kelas_id' => $guru->id]);
+        $year = $this->activePeriod();
+        $student = Siswa::factory()->for($class)->create();
+        $assignment = Pengampu::factory()->create([
+            'kelas_id' => $class->id,
+            'tahun_ajaran_id' => $year->id,
+            'mata_pelajaran_id' => MataPelajaran::factory()->create(['nama' => 'Matematika'])->id,
+        ]);
+        $goal = TujuanPembelajaran::factory()->for($assignment)->create();
+        $assessment = Penilaian::factory()->for($assignment)->create([
+            'tujuan_pembelajaran_id' => $goal->id,
+        ]);
+        $score = Nilai::factory()->create([
+            'siswa_id' => $student->id,
+            'penilaian_id' => $assessment->id,
+            'nilai' => 88,
+        ]);
+        $descriptionText = "Paragraf pertama merangkum bukti yang tersedia.\n\nParagraf kedua memberi catatan tindak lanjut.";
+        $description = Deskripsi::factory()->for($score)->create([
+            'deskripsi_akhir' => $descriptionText,
+            'status' => 'tervalidasi',
+        ]);
+        $description->update([
+            'validasi_fingerprint' => app(WaliKelasService::class)
+                ->subjectSummary($assignment, $student)['academicFingerprint'],
+        ]);
+
+        $response = $this->actingAs($user)->get(route('guru.wali.rapor.show', [
+            'siswa' => $student,
+            'tahun_ajaran_id' => $year->id,
+        ]));
+
+        $response->assertOk()
+            ->assertSee('Paragraf pertama merangkum bukti yang tersedia.')
+            ->assertSee('Paragraf kedua memberi catatan tindak lanjut.')
+            ->assertSee('whitespace-pre-line break-words', false);
     }
 
     public function test_profile_displays_the_authenticated_wali_identity(): void

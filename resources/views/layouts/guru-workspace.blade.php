@@ -66,6 +66,7 @@
                     <a href="{{ route('guru.analisis.index') }}" class="mt-2 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.analisis.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.analisis.*')) aria-current="page" @endif><x-nav-icon name="chart" /> Analisis Nilai</a>
                     <a href="{{ route('guru.perhatian.index') }}" class="mt-1 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.perhatian.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.perhatian.*')) aria-current="page" @endif><x-nav-icon name="attention" /> Siswa Perlu Perhatian</a>
                     <a href="{{ route('guru.rekap-nilai.index') }}" class="mt-1 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.rekap-nilai.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.rekap-nilai.*')) aria-current="page" @endif><x-nav-icon name="rekap" /> Rekap Nilai</a>
+                    <a href="{{ route('guru.mapel.deskripsi.index') }}" class="mt-1 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.mapel.deskripsi.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.mapel.deskripsi.*')) aria-current="page" @endif><x-nav-icon name="description" /> Deskripsi Hasil Belajar</a>
                 @endif
 
                 @if ($canAccessWaliHistory)
@@ -80,16 +81,24 @@
                     <a href="{{ route('guru.wali.rapor.index') }}#siap-cetak" class="mt-1 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.rapor.print') ? $activeNavClass : $inactiveNavClass }}" data-report-ready-nav data-nav-active="{{ $activeNavClass }}" data-nav-inactive="{{ $inactiveNavClass }}" data-nav-default-active="{{ request()->routeIs('guru.wali.rapor.print') ? 'true' : 'false' }}" @if (request()->routeIs('guru.wali.rapor.print')) aria-current="page" @endif><x-nav-icon name="printer" /> Rapor Siap Dicetak</a>
 
                     <p class="mt-7 px-3 text-[0.65rem] font-extrabold tracking-[0.16em] text-slate-500">AKUN</p>
-                    <a href="{{ route('guru.wali.profil.show') }}" class="mt-2 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.profil.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.wali.profil.*')) aria-current="page" @endif><x-nav-icon name="profile" /> Profil</a>
                 @endif
             </nav>
 
-            <div class="mt-5 shrink-0 border-t border-white/10 pt-5">
-                <div class="mb-4 flex items-center gap-3 rounded-xl bg-white/[0.04] p-3">
+            <div class="mt-5 flex shrink-0 flex-col gap-2 border-t border-white/10 pt-5" data-sidebar-account-footer>
+                <div class="mb-2 flex items-center gap-3 rounded-xl bg-white/[0.04] p-3">
                     <span class="grid size-10 shrink-0 place-items-center rounded-full bg-emerald-100 text-sm font-extrabold text-emerald-800">{{ mb_strtoupper(mb_substr($guru->nama, 0, 1)) }}</span>
                     <span class="min-w-0"><strong class="block truncate text-sm">{{ $guru->nama }}</strong><small class="block truncate text-xs text-slate-400">{{ $user->email }}</small></span>
                 </div>
-                <a href="{{ route('akun.edit') }}" class="mb-3 flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('akun.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('akun.*')) aria-current="page" @endif><x-nav-icon name="profile" /> Pengaturan Akun</a>
+                @if ($isWaliWorkspace && $canAccessWaliReportRoutes)
+                    <a href="{{ route('guru.wali.profil.show') }}" class="flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('guru.wali.profil.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('guru.wali.profil.*')) aria-current="page" @endif><x-nav-icon name="profile" /> Profil Akun</a>
+                @endif
+                <a href="{{ route('akun.password.edit', ['workspace' => $isWaliWorkspace ? 'wali' : 'mapel']) }}" class="flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition {{ request()->routeIs('akun.password.*') ? $activeNavClass : $inactiveNavClass }}" @if (request()->routeIs('akun.password.*')) aria-current="page" @endif><x-nav-icon name="profile" /> Ubah Password</a>
+                <form method="POST" action="{{ route('logout') }}" data-logout-form onsubmit="return confirm('Apakah Anda yakin ingin keluar dari RaporKu?')">
+                    @csrf
+                    <button type="submit" class="flex min-h-11 w-full items-center gap-3 rounded-xl border border-white/10 px-3 py-2.5 text-sm font-semibold text-slate-300 transition hover:border-red-300/30 hover:bg-red-500/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300" aria-label="Keluar dari akun">
+                        <x-nav-icon name="logout" /> <span>Keluar</span>
+                    </button>
+                </form>
             </div>
         </aside>
 
@@ -101,12 +110,6 @@
                 </div>
                 <div class="flex shrink-0 items-center gap-2">
                     <span class="hidden rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 sm:inline-flex">{{ $isWaliWorkspace ? 'Wali Kelas' : 'Guru Mapel' }}</span>
-                    <form method="POST" action="{{ route('logout') }}">
-                        @csrf
-                        <button type="submit" class="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-sm font-semibold text-slate-700 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 sm:px-4" aria-label="Keluar dari akun">
-                            <x-nav-icon name="logout" /> <span>Keluar</span>
-                        </button>
-                    </form>
                 </div>
             </header>
             <main id="main-content" tabindex="-1" class="p-5 sm:p-8 lg:p-10">

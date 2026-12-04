@@ -106,13 +106,43 @@ trait CreatesAdminTestSchema
 
         Schema::create('deskripsi', function (Blueprint $table): void {
             $table->id();
-            $table->foreignId('nilai_id')->constrained('nilai')->cascadeOnDelete();
+            $table->foreignId('nilai_id')->nullable()->constrained('nilai')->restrictOnDelete();
+            $table->foreignId('siswa_id')->nullable()->constrained('siswa')->restrictOnDelete();
+            $table->foreignId('pengampu_id')->nullable()->constrained('pengampu')->restrictOnDelete();
+            $table->foreignId('dibuat_oleh')->nullable()->constrained('users')->nullOnDelete();
+            $table->foreignId('dikirim_oleh')->nullable()->constrained('users')->nullOnDelete();
+            $table->foreignId('ditinjau_oleh')->nullable()->constrained('users')->nullOnDelete();
+            $table->foreignId('dikembalikan_oleh')->nullable()->constrained('users')->nullOnDelete();
+            $table->foreignId('divalidasi_oleh')->nullable()->constrained('users')->nullOnDelete();
+            $table->foreignId('legacy_diperiksa_oleh')->nullable()->constrained('users')->nullOnDelete();
             $table->text('rekomendasi')->nullable();
             $table->text('deskripsi_akhir')->nullable();
-            $table->enum('status', ['draft', 'tervalidasi'])->default('draft');
+            $table->enum('status', ['draft', 'menunggu_tinjauan', 'perlu_revisi', 'tervalidasi'])->default('draft');
+            $table->string('status_lama', 32)->nullable();
+            $table->text('catatan_revisi')->nullable();
+            $table->timestamp('dikirim_pada')->nullable();
+            $table->timestamp('ditinjau_pada')->nullable();
+            $table->timestamp('dikembalikan_pada')->nullable();
+            $table->timestamp('divalidasi_pada')->nullable();
+            $table->json('legacy_source_ids')->nullable();
+            $table->timestamp('legacy_diperiksa_pada')->nullable();
             $table->string('validasi_fingerprint', 64)->nullable();
+            $table->string('fingerprint_akademik', 64)->nullable();
             $table->unique('nilai_id', 'deskripsi_nilai_id_unique');
+            $table->unique(['siswa_id', 'pengampu_id'], 'deskripsi_siswa_pengampu_unique');
             $table->timestamps();
+        });
+
+        Schema::create('deskripsi_status_histories', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('deskripsi_id')->constrained('deskripsi')->restrictOnDelete();
+            $table->foreignId('aktor_id')->nullable()->constrained('users')->nullOnDelete();
+            $table->string('aksi', 32);
+            $table->string('status_sebelum', 32)->nullable();
+            $table->string('status_sesudah', 32);
+            $table->text('catatan')->nullable();
+            $table->timestamps();
+            $table->index(['deskripsi_id', 'created_at'], 'deskripsi_status_history_timeline_idx');
         });
 
         Schema::create('identitas_sekolah', function (Blueprint $table): void {

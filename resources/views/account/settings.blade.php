@@ -37,6 +37,9 @@
                 <form method="POST" action="{{ route('akun.password.update') }}" class="mt-5 grid gap-5">
                     @csrf
                     @method('PUT')
+                    @if ($user->role === 'guru')
+                        <input type="hidden" name="workspace" value="{{ $workspace }}">
+                    @endif
 
                     <div class="grid gap-2">
                         <label for="current_password" class="text-base font-semibold text-slate-700">Password saat ini</label>

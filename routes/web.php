@@ -17,6 +17,7 @@ use App\Http\Controllers\Admin\TahunAjaranController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Guru\AnalisisNilaiController;
 use App\Http\Controllers\Guru\DashboardController as GuruDashboardController;
+use App\Http\Controllers\Guru\DeskripsiMapelController;
 use App\Http\Controllers\Guru\DeskripsiRaporController;
 use App\Http\Controllers\Guru\InputNilaiController;
 use App\Http\Controllers\Guru\KelasMataPelajaranController;
@@ -53,6 +54,9 @@ Route::middleware(['auth', 'cache.headers:no_store;no_cache;must_revalidate'])
     ->group(function (): void {
         Route::get('/akun', [AccountSettingsController::class, 'edit'])
             ->name('akun.edit');
+
+        Route::get('/akun/password', [AccountSettingsController::class, 'edit'])
+            ->name('akun.password.edit');
 
         Route::put('/akun/password', [AccountSettingsController::class, 'updatePassword'])
             ->middleware('throttle:6,1')
@@ -212,6 +216,12 @@ Route::middleware(['auth', 'guru', 'cache.headers:no_store;no_cache;must_revalid
 
         Route::middleware('guru.mapel')
             ->group(function (): void {
+                Route::get('/mapel/deskripsi-rapor', [DeskripsiMapelController::class, 'index'])
+                    ->name('mapel.deskripsi.index');
+
+                Route::put('/mapel/deskripsi-rapor/{pengampu}/{siswa}', [DeskripsiMapelController::class, 'update'])
+                    ->name('mapel.deskripsi.update');
+
                 Route::get('/kelas-mata-pelajaran', [KelasMataPelajaranController::class, 'index'])
                     ->name('kelas-mapel.index');
 

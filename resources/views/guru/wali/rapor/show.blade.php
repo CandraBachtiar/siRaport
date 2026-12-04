@@ -214,18 +214,15 @@
                             </div>
                         @endforeach
 
-                        <p class="mt-4 border-t border-slate-100 pt-4 text-sm leading-6">
+                        <p class="mt-4 whitespace-pre-line break-words border-t border-slate-100 pt-4 text-sm leading-6">
                             @if ($subject['description'] === null)
                                 Deskripsi belum ditinjau.
                             @elseif ($subject['descriptionIsCurrent'])
                                 {{ $subject['description']->deskripsi_akhir }}
                             @else
                                 <strong class="text-amber-800">
-                                    Draf deskripsi tersimpan;
-                                    perlu ditinjau ulang.
+                                    Deskripsi belum tervalidasi untuk data akademik saat ini.
                                 </strong>
-
-                                {{ $subject['description']->deskripsi_akhir }}
                             @endif
                         </p>
                     </section>

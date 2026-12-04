@@ -70,6 +70,14 @@ class AnalisisNilaiController extends Controller
                 'assessments' => collect(),
             ]
             : $this->analysisService->analyze($user, $selectedAssignment, $studentId > 0 ? $studentId : null);
+        $focusedAssessmentId = $request->query('analysis_penilaian_id');
+        $focusedAssessment = null;
+
+        if ($selectedAssignment !== null
+            && (is_string($focusedAssessmentId) || is_int($focusedAssessmentId))
+            && filter_var($focusedAssessmentId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false) {
+            $focusedAssessment = $analysis['assessments']->firstWhere('id', (int) $focusedAssessmentId);
+        }
 
         if ($selectedAssignment !== null) {
             $analysis['classSeries'] = $analysis['classSeries']->map(fn (array $point): array => [
@@ -81,8 +89,26 @@ class AnalisisNilaiController extends Controller
                     'mata_pelajaran_id' => $selectedAssignment->mata_pelajaran_id,
                     'kelas_id' => $selectedAssignment->kelas_id,
                     'penilaian_id' => $point['assessmentId'],
+                    'return_to' => 'analysis',
                 ]),
             ]);
+            if ($studentId > 0) {
+                $analysis['studentAnalysis']['series'] = $analysis['studentAnalysis']['series']->map(fn (array $point): array => [
+                    ...$point,
+                    'filledCount' => $point['value'] === null ? 0 : 1,
+                    'studentCount' => 1,
+                    'url' => route('guru.nilai.index', [
+                        'tahun_ajaran_id' => $selectedAssignment->tahun_ajaran_id,
+                        'mata_pelajaran_id' => $selectedAssignment->mata_pelajaran_id,
+                        'kelas_id' => $selectedAssignment->kelas_id,
+                        'penilaian_id' => $point['assessmentId'],
+                        'return_to' => 'analysis',
+                        'analysis_siswa_id' => $studentId,
+                    ]),
+                ]);
+            }
+
+            $analysis['analysisSeries'] = $studentId > 0 ? $analysis['studentAnalysis']['series'] : $analysis['classSeries'];
         }
 
         return view('guru.analisis-nilai.index', [
@@ -98,6 +124,7 @@ class AnalisisNilaiController extends Controller
             'subjectId' => $subjectId,
             'classId' => $classId,
             'studentId' => $studentId,
+            'focusedAssessment' => $focusedAssessment,
             ...$analysis,
             ...$this->dashboardService->capabilities($guru),
         ]);

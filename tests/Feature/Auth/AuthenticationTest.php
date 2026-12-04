@@ -155,7 +155,94 @@ class AuthenticationTest extends TestCase
             ->assertSee('min-h-11', false);
     }
 
-    public function test_guru_and_wali_layouts_expose_post_logout_control_in_the_header(): void
+    public function test_guru_and_wali_layouts_expose_ordered_account_controls_in_the_sidebar_footer(): void
+    {
+        [$guruUser, $assignment] = $this->createGuruWithBothWorkspaces();
+
+        $mapelResponse = $this->actingAs($guruUser)->get(route('guru.penilaian.index', ['pengampu_id' => $assignment->id]));
+        $mapelResponse->assertOk()
+            ->assertSee('href="'.route('akun.password.edit', ['workspace' => 'mapel']).'"', false)
+            ->assertSee('data-sidebar-account-footer', false)
+            ->assertSee('data-logout-form', false)
+            ->assertSee('method="POST"', false)
+            ->assertSee('name="_token"', false)
+            ->assertSee('aria-label="Keluar dari akun"', false)
+            ->assertSee('onsubmit="return confirm(', false)
+            ->assertSee('fixed inset-y-0 left-0', false)
+            ->assertSee('lg:sticky lg:top-0', false)
+            ->assertSee('h-screen max-h-screen', false)
+            ->assertSee('flex-1 space-y-1 overflow-y-auto', false)
+            ->assertSee('flex shrink-0 flex-col gap-2', false)
+            ->assertDontSee('Pengaturan Akun');
+
+        $mapelFooter = substr((string) $mapelResponse->getContent(), strpos((string) $mapelResponse->getContent(), 'data-sidebar-account-footer'));
+        $this->assertLessThan(strpos($mapelFooter, 'data-logout-form'), strpos($mapelFooter, 'Ubah Password'));
+
+        $waliResponse = $this->actingAs($guruUser)->get(route('guru.wali.siswa.index'));
+        $waliResponse
+            ->assertOk()
+            ->assertSee('href="'.route('akun.password.edit', ['workspace' => 'wali']).'"', false)
+            ->assertSee('Profil Akun')
+            ->assertSee('data-logout-form', false)
+            ->assertSee('method="POST"', false)
+            ->assertSee('name="_token"', false)
+            ->assertSee('onsubmit="return confirm(', false);
+
+        $waliHtml = (string) $waliResponse->getContent();
+        $waliFooter = substr($waliHtml, strpos($waliHtml, 'data-sidebar-account-footer'));
+        $profilePosition = strpos($waliFooter, 'Profil Akun');
+        $passwordPosition = strpos($waliFooter, 'Ubah Password');
+        $logoutPosition = strpos($waliFooter, 'data-logout-form');
+        $this->assertLessThan($passwordPosition, $profilePosition);
+        $this->assertLessThan($logoutPosition, $passwordPosition);
+    }
+
+    public function test_guru_mapel_logout_invalidates_session_and_protected_page_requires_login(): void
+    {
+        [$guruUser, $assignment] = $this->createGuruWithBothWorkspaces();
+
+        $this->actingAs($guruUser)
+            ->get(route('guru.penilaian.index', ['pengampu_id' => $assignment->id]))
+            ->assertOk()
+            ->assertHeader('Cache-Control')
+            ->assertHeaderContains('Cache-Control', 'no-store');
+
+        $response = $this->actingAs($guruUser)
+            ->withSession(['private_marker' => 'secret'])
+            ->post(route('logout'));
+
+        $response->assertRedirectToRoute('login')
+            ->assertSessionMissing('private_marker');
+        $this->assertGuest();
+
+        $protectedPage = $this->get(route('guru.penilaian.index', ['pengampu_id' => $assignment->id]));
+        $protectedPage->assertRedirectToRoute('login');
+    }
+
+    public function test_wali_kelas_logout_invalidates_session_and_protected_page_requires_login(): void
+    {
+        [$guruUser] = $this->createGuruWithBothWorkspaces();
+
+        $this->actingAs($guruUser)
+            ->get(route('guru.wali.siswa.index'))
+            ->assertOk()
+            ->assertHeader('Cache-Control')
+            ->assertHeaderContains('Cache-Control', 'no-store');
+
+        $response = $this->actingAs($guruUser)
+            ->withSession(['private_marker' => 'secret'])
+            ->post(route('logout'));
+
+        $response->assertRedirectToRoute('login')
+            ->assertSessionMissing('private_marker');
+        $this->assertGuest();
+
+        $protectedPage = $this->get(route('guru.wali.siswa.index'));
+        $protectedPage->assertRedirectToRoute('login');
+    }
+
+    /** @return array{User, Pengampu} */
+    private function createGuruWithBothWorkspaces(): array
     {
         $guruUser = User::factory()->guru()->create();
         $guru = Guru::factory()->for($guruUser)->create();
@@ -167,30 +254,6 @@ class AuthenticationTest extends TestCase
             'berakhir_pada' => '2027-06-30',
         ]);
 
-        $mapelResponse = $this->actingAs($guruUser)->get(route('guru.penilaian.index', ['pengampu_id' => $assignment->id]));
-        $mapelResponse->assertOk()
-            ->assertSee('action="'.route('logout').'"', false)
-            ->assertSee('method="POST"', false)
-            ->assertSee('name="_token"', false)
-            ->assertSee('aria-label="Keluar dari akun"', false);
-
-        $this->actingAs($guruUser)->get(route('guru.wali.siswa.index'))
-            ->assertOk()
-            ->assertSee('action="'.route('logout').'"', false)
-            ->assertSee('name="_token"', false);
-    }
-
-    public function test_guru_can_logout_and_session_data_is_invalidated(): void
-    {
-        $guruUser = User::factory()->guru()->create();
-        Guru::factory()->for($guruUser)->create();
-
-        $response = $this->actingAs($guruUser)
-            ->withSession(['private_marker' => 'secret'])
-            ->post(route('logout'));
-
-        $response->assertRedirectToRoute('login')
-            ->assertSessionMissing('private_marker');
-        $this->assertGuest();
+        return [$guruUser, $assignment];
     }
 }

@@ -4,7 +4,11 @@
     "type": "module",
     "scripts": {
         "build": "vite build",
-        "dev": "vite"
+        "dev": "vite",
+        "test:browser": "node cypress/run-browser-tests.js",
+        "test:browser:prepare": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File cypress/prepare-accounts.ps1",
+        "test:browser:restore": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File cypress/restore-accounts.ps1",
+        "test:browser:public": "node cypress/preflight.js --public"
     },
     "devDependencies": {
         "@tailwindcss/vite": "^4.0.0",

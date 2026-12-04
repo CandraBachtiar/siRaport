@@ -70,8 +70,10 @@ class AnalisisNilaiControllerTest extends TestCase
                 'mata_pelajaran_id' => $assignment->mata_pelajaran_id,
                 'kelas_id' => $assignment->kelas_id,
                 'penilaian_id' => $firstAssessment->id,
+                'return_to' => 'analysis',
             ]))
-            ->assertSee('aria-label="Distribusi ringkasan nilai tugas: 0–59: 0; 60–69: 0; 70–79: 1; 80–89: 0; 90–100: 1"', false)
+            ->assertSee('aria-label="Distribusi nilai kelas: 0–59: 0; 60–69: 1; 70–79: 0; 80–89: 2; 90–100: 1"', false)
+            ->assertViewHas('distribution', fn ($distribution): bool => $distribution->pluck('value')->all() === [0, 1, 0, 2, 1])
             ->assertViewHas('classStats', fn (array $stats): bool => $stats['average'] === 80.0
                 && $stats['highest'] === 100.0
                 && $stats['lowest'] === 60.0
@@ -92,6 +94,125 @@ class AnalisisNilaiControllerTest extends TestCase
             ->assertSee('60.00')
             ->assertSee('Nilai tersimpan')
             ->assertDontSee('KKM');
+    }
+
+    public function test_analysis_filters_statistics_series_and_distribution_for_each_student_and_class_mode(): void
+    {
+        $user = User::factory()->guru()->create();
+        $guru = Guru::factory()->for($user)->create();
+        $class = Kelas::factory()->create();
+        $subject = MataPelajaran::factory()->create(['nama' => 'Matematika Filter Analisis']);
+        $assignment = Pengampu::factory()->for($guru)->create([
+            'kelas_id' => $class->id,
+            'mata_pelajaran_id' => $subject->id,
+        ]);
+        $students = collect([
+            Siswa::factory()->for($class)->create(['nama' => 'V3F Siswa 1', 'nis' => 'V3F-NIS-1']),
+            Siswa::factory()->for($class)->create(['nama' => 'V3F Siswa 2', 'nis' => 'V3F-NIS-2']),
+            Siswa::factory()->for($class)->create(['nama' => 'V3F Siswa 3', 'nis' => 'V3F-NIS-3']),
+        ]);
+        $scoreMatrix = [
+            [55, 60, 65, null],
+            [72, 75, 78, 80],
+            [92, 90, null, 100],
+        ];
+        $assessments = collect(range(1, 4))->map(fn (int $order): Penilaian => Penilaian::factory()->for($assignment)->create([
+            'nama' => 'Asesmen Filter '.$order,
+            'urutan' => $order,
+            'tanggal' => '2026-10-'.str_pad((string) $order, 2, '0', STR_PAD_LEFT),
+        ]));
+
+        foreach ($scoreMatrix as $studentIndex => $scores) {
+            foreach ($scores as $assessmentIndex => $score) {
+                if ($score !== null) {
+                    Nilai::factory()->create([
+                        'siswa_id' => $students[$studentIndex]->id,
+                        'penilaian_id' => $assessments[$assessmentIndex]->id,
+                        'nilai' => $score,
+                    ]);
+                }
+            }
+        }
+
+        $otherClass = Kelas::factory()->create();
+        $otherStudent = Siswa::factory()->for($otherClass)->create();
+        $otherAssignment = Pengampu::factory()->for($guru)->create([
+            'kelas_id' => $otherClass->id,
+            'mata_pelajaran_id' => MataPelajaran::factory()->create()->id,
+            'tahun_ajaran_id' => TahunAjaran::factory()->create()->id,
+        ]);
+        $otherAssessment = Penilaian::factory()->for($otherAssignment)->create();
+        Nilai::factory()->create(['siswa_id' => $otherStudent->id, 'penilaian_id' => $otherAssessment->id, 'nilai' => 10]);
+
+        $classResponse = $this->actingAs($user)->get(route('guru.analisis.index', ['pengampu_id' => $assignment->id]));
+
+        $classResponse->assertViewHas('analysisStats', fn (array $stats): bool => $stats['average'] === 76.7
+            && $stats['highest'] === 100.0
+            && $stats['lowest'] === 55.0
+            && $stats['assessmentCount'] === 4)
+            ->assertViewHas('analysisSeries', fn ($series): bool => $series->pluck('value')->all() === [73.0, 75.0, 71.5, 90.0]
+                && $series->pluck('valueLabel')->every(fn (string $label): bool => $label === 'Rata-rata Kelas'))
+            ->assertViewHas('distribution', fn ($distribution): bool => $distribution->pluck('value')->all() === [1, 2, 3, 1, 3])
+            ->assertSee('Grafik rata-rata kelas per penilaian', false)
+            ->assertSee('Distribusi nilai kelas', false);
+
+        $expectedByStudent = [
+            [60.0, 65.0, 55.0, 3, [55.0, 60.0, 65.0, null], [1, 2, 0, 0, 0]],
+            [76.25, 80.0, 72.0, 4, [72.0, 75.0, 78.0, 80.0], [0, 0, 3, 1, 0]],
+            [94.0, 100.0, 90.0, 3, [92.0, 90.0, null, 100.0], [0, 0, 0, 0, 3]],
+        ];
+
+        foreach ($students as $index => $student) {
+            [$average, $highest, $lowest, $assessmentCount, $series, $distribution] = $expectedByStudent[$index];
+            $response = $this->actingAs($user)->get(route('guru.analisis.index', [
+                'pengampu_id' => $assignment->id,
+                'siswa_id' => $student->id,
+            ]));
+
+            $response->assertViewHas('studentId', $student->id)
+                ->assertViewHas('analysisStats', fn (array $stats): bool => $stats['average'] === $average
+                    && $stats['highest'] === $highest
+                    && $stats['lowest'] === $lowest
+                    && $stats['assessmentCount'] === $assessmentCount)
+                ->assertViewHas('analysisSeries', fn ($points): bool => $points->pluck('value')->all() === $series
+                    && $points->pluck('valueLabel')->every(fn (string $label): bool => $label === 'Nilai Siswa'))
+                ->assertViewHas('distribution', fn ($buckets): bool => $buckets->pluck('value')->all() === $distribution)
+                ->assertSee('Grafik nilai siswa per penilaian', false)
+                ->assertSee('Distribusi nilai siswa', false)
+                ->assertSee($student->nis);
+        }
+
+        $this->actingAs($user)->get(route('guru.analisis.index', ['pengampu_id' => $assignment->id]))
+            ->assertViewHas('studentId', 0)
+            ->assertViewHas('analysisStats', fn (array $stats): bool => $stats['average'] === 76.7)
+            ->assertViewHas('analysisSeries', fn ($series): bool => $series->pluck('value')->all() === [73.0, 75.0, 71.5, 90.0]);
+    }
+
+    public function test_analysis_return_focus_is_limited_to_the_selected_assignment_assessments(): void
+    {
+        $user = User::factory()->guru()->create();
+        $guru = Guru::factory()->for($user)->create();
+        $class = Kelas::factory()->create();
+        $assignment = Pengampu::factory()->for($guru)->create(['kelas_id' => $class->id]);
+        $assessment = Penilaian::factory()->for($assignment)->create(['nama' => 'Penilaian terakhir dibuka']);
+        $otherAssignment = Pengampu::factory()->for($guru)->create();
+        $foreignAssessment = Penilaian::factory()->for($otherAssignment)->create(['nama' => 'Penilaian di luar konteks']);
+
+        $this->actingAs($user)->get(route('guru.analisis.index', [
+            'pengampu_id' => $assignment->id,
+            'analysis_penilaian_id' => $assessment->id,
+        ]))
+            ->assertOk()
+            ->assertViewHas('focusedAssessment.id', $assessment->id)
+            ->assertSee('Terakhir diperiksa: Penilaian terakhir dibuka');
+
+        $this->actingAs($user)->get(route('guru.analisis.index', [
+            'pengampu_id' => $assignment->id,
+            'analysis_penilaian_id' => $foreignAssessment->id,
+        ]))
+            ->assertOk()
+            ->assertViewHas('focusedAssessment', null)
+            ->assertDontSee('Penilaian di luar konteks');
     }
 
     public function test_analysis_and_recap_use_historical_roster_per_assessment_date(): void
@@ -167,8 +288,9 @@ class AnalisisNilaiControllerTest extends TestCase
             ->assertDontSee('Siswa Tanpa Riwayat')
             ->assertDontSee('Siswa Riwayat Konflik')
             ->assertSee('3 nilai tersimpan tidak disertakan dalam analisis.')
-            ->assertViewHas('classSeries', fn ($series): bool => $series->pluck('value')->all() === [80.0, null]
-                && $series->pluck('filledCount')->all() === [1, 0])
+            ->assertViewHas('classSeries', fn ($series): bool => $series->isEmpty())
+            ->assertViewHas('analysisSeries', fn ($series): bool => $series->pluck('value')->all() === [80.0, null]
+                && $series->pluck('valueLabel')->all() === ['Nilai Siswa', 'Nilai Siswa'])
             ->assertViewHas('studentAnalysis', fn (array $detail): bool => $detail['series']->pluck('value')->all() === [80.0, null]
                 && $detail['missingCount'] === 0)
             ->assertViewHas('excludedScoreCount', 3);
@@ -212,6 +334,7 @@ class AnalisisNilaiControllerTest extends TestCase
                 'mata_pelajaran_id' => $assignment->mata_pelajaran_id,
                 'kelas_id' => $assignment->kelas_id,
                 'penilaian_id' => $assessment->id,
+                'return_to' => 'analysis',
             ]));
     }
 
@@ -250,11 +373,16 @@ class AnalisisNilaiControllerTest extends TestCase
             ->assertSee('Alya Meningkat')
             ->assertSee('Tren Meningkat')
             ->assertSee('Berdasarkan perkembangan nilai')
+            ->assertSee('4 skor valid dari 4 asesmen')
+            ->assertSee('perubahan awal ke terbaru 25,00')
             ->assertSee('data-tooltip-subject="Matematika Individu"', false)
             ->assertSee('data-tooltip-value-label="Nilai Siswa"', false)
+            ->assertViewHas('analysisSeries', fn ($series): bool => str_contains($series->first()['url'], 'return_to=analysis')
+                && str_contains($series->first()['url'], 'analysis_siswa_id='.$student->id))
             ->assertDontSee('<title>Grafik perkembangan nilai Alya Meningkat</title>', false)
             ->assertViewHas('studentAnalysis', fn (array $analysis): bool => $analysis['trend']['label'] === 'Meningkat'
-                && $analysis['trend']['difference'] === 20.0);
+                && $analysis['trend']['difference'] === 25.0
+                && $analysis['trend']['status'] === 'increasing');
     }
 
     public function test_student_analysis_reports_a_stable_trend_within_the_existing_threshold(): void
@@ -279,7 +407,7 @@ class AnalisisNilaiControllerTest extends TestCase
         ]));
 
         $response->assertViewHas('studentAnalysis', fn (array $analysis): bool => $analysis['trend']['label'] === 'Stabil'
-            && $analysis['trend']['difference'] === 0.5);
+            && $analysis['trend']['difference'] === 0.0);
     }
 
     public function test_student_analysis_reports_no_data_without_inventing_a_trend(): void

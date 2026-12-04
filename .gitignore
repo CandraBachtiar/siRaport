@@ -3,6 +3,8 @@
 .env
 .env.backup
 .env.production
+/.env.*
+!/.env.example
 .phpactor.json
 .phpunit.result.cache
 /.codex
@@ -27,3 +29,20 @@ Homestead.yaml
 Thumbs.db
 
 .env.migration-test
+
+# Local progress notes, test evidence, archives, and database exports
+*.local.md
+/R7-artifacts/
+/R8-artifacts/
+/cypress/screenshots/
+/cypress/videos/
+*.zip
+*.sql
+*.sql.gz
+*.dump
+*.sqlite
+*.sqlite3
+*.db
+*.bak
+*.backup
+/mysql-client.cnf

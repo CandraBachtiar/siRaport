@@ -25,4 +25,22 @@ class DeskripsiFactory extends Factory
             'status' => 'draft',
         ];
     }
+
+    public function configure(): static
+    {
+        return $this->afterMaking(function (Deskripsi $description): void {
+            if ($description->nilai_id === null) {
+                return;
+            }
+
+            $score = Nilai::query()->with('penilaian:id,pengampu_id')->find($description->nilai_id);
+
+            if ($score === null) {
+                return;
+            }
+
+            $description->siswa_id ??= $score->siswa_id;
+            $description->pengampu_id ??= $score->penilaian?->pengampu_id;
+        });
+    }
 }

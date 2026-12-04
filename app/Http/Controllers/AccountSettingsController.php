@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\GuruDashboardService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rules\Password;
@@ -9,13 +10,29 @@ use Illuminate\View\View;
 
 class AccountSettingsController extends Controller
 {
-    public function edit(Request $request): View
+    public function edit(Request $request, GuruDashboardService $dashboardService): View
     {
         $user = $request->user();
+        $guru = $user->guru;
+        $capabilities = $guru === null ? [] : $dashboardService->capabilities($guru);
+        $requestedWorkspace = $request->string('workspace')->toString();
+        $workspace = in_array($requestedWorkspace, ['mapel', 'wali'], true)
+            ? $requestedWorkspace
+            : (($capabilities['canAccessWaliKelas'] ?? false) && ! ($capabilities['canAccessMapel'] ?? false) ? 'wali' : 'mapel');
+
+        if ($workspace === 'wali' && ! ($capabilities['canAccessWaliKelas'] ?? false)) {
+            $workspace = 'mapel';
+        }
+
+        if ($workspace === 'mapel' && ! ($capabilities['canAccessMapel'] ?? false) && ($capabilities['canAccessWaliKelas'] ?? false)) {
+            $workspace = 'wali';
+        }
 
         return view('account.settings', [
             'user' => $user,
-            'guru' => $user->guru,
+            'guru' => $guru,
+            'workspace' => $workspace,
+            ...$capabilities,
             'admin' => $user,
         ]);
     }
@@ -39,6 +56,11 @@ class AccountSettingsController extends Controller
             'password' => $validated['password'],
         ]);
 
-        return to_route('akun.edit')->with('success', 'Password berhasil diperbarui.');
+        $workspace = $request->string('workspace')->toString();
+        $redirectParameters = $request->user()->role === 'guru' && in_array($workspace, ['mapel', 'wali'], true)
+            ? ['workspace' => $workspace]
+            : [];
+
+        return to_route('akun.password.edit', $redirectParameters)->with('success', 'Password berhasil diperbarui.');
     }
 }

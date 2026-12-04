@@ -66,14 +66,18 @@ class DeskripsiStructureTest extends TestCase
         Deskripsi::create(['nilai_id' => 999999, 'status' => 'draft']);
     }
 
-    public function test_database_cascades_deleting_nilai_with_deskripsi(): void
+    public function test_database_restricts_deleting_nilai_with_deskripsi(): void
     {
         $nilai = Nilai::factory()->create();
         $deskripsi = Deskripsi::factory()->create(['nilai_id' => $nilai->id]);
 
-        $nilai->delete();
+        try {
+            $nilai->delete();
+            $this->fail('Menghapus nilai dengan deskripsi harus ditolak.');
+        } catch (QueryException) {
+            $this->assertDatabaseHas('deskripsi', ['id' => $deskripsi->id]);
+        }
 
-        $this->assertDatabaseMissing('deskripsi', ['id' => $deskripsi->id]);
     }
 
     public function test_database_restricts_deleting_pengampu_with_penilaian(): void
@@ -85,7 +89,7 @@ class DeskripsiStructureTest extends TestCase
         $pengampu->delete();
     }
 
-    public function test_deskripsi_status_is_limited_to_draft_or_tervalidasi(): void
+    public function test_deskripsi_status_is_limited_to_the_workflow_states(): void
     {
         $nilai = Nilai::factory()->create();
 
@@ -93,23 +97,32 @@ class DeskripsiStructureTest extends TestCase
         Deskripsi::create(['nilai_id' => $nilai->id, 'status' => 'disetujui']);
     }
 
-    public function test_deskripsi_schema_has_no_redundant_context_columns(): void
+    public function test_deskripsi_schema_uses_student_and_assignment_identity_and_keeps_legacy_score_link(): void
     {
         $columns = collect(Schema::getColumns('deskripsi'))->pluck('name')->all();
         $indexes = collect(Schema::getIndexes('deskripsi'));
 
         $this->assertSame([
-            'id', 'nilai_id', 'rekomendasi', 'deskripsi_akhir', 'status', 'validasi_fingerprint', 'created_at', 'updated_at',
+            'id', 'nilai_id', 'siswa_id', 'pengampu_id', 'dibuat_oleh', 'dikirim_oleh', 'ditinjau_oleh', 'dikembalikan_oleh',
+            'divalidasi_oleh', 'legacy_diperiksa_oleh', 'rekomendasi', 'deskripsi_akhir', 'status', 'status_lama',
+            'catatan_revisi', 'dikirim_pada', 'ditinjau_pada', 'dikembalikan_pada', 'divalidasi_pada', 'legacy_source_ids',
+            'legacy_diperiksa_pada', 'validasi_fingerprint', 'fingerprint_akademik', 'created_at', 'updated_at',
         ], $columns);
         $fingerprint = collect(Schema::getColumns('deskripsi'))->firstWhere('name', 'validasi_fingerprint');
         $this->assertNotNull($fingerprint);
         $this->assertTrue($fingerprint['nullable']);
-        $this->assertFalse(Schema::hasColumn('deskripsi', 'siswa_id'));
-        $this->assertFalse(Schema::hasColumn('deskripsi', 'mata_pelajaran_id'));
+        $this->assertTrue(Schema::hasColumn('deskripsi', 'siswa_id'));
+        $this->assertTrue(Schema::hasColumn('deskripsi', 'pengampu_id'));
         $this->assertTrue($indexes->contains(
             fn (array $index): bool => $index['name'] === 'deskripsi_nilai_id_unique'
                 && $index['unique']
                 && $index['columns'] === ['nilai_id']
         ));
+        $this->assertTrue($indexes->contains(
+            fn (array $index): bool => $index['name'] === 'deskripsi_siswa_pengampu_unique'
+                && $index['unique']
+                && $index['columns'] === ['siswa_id', 'pengampu_id']
+        ));
+        $this->assertTrue(Schema::hasTable('deskripsi_status_histories'));
     }
 }

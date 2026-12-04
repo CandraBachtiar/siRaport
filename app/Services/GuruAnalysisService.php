@@ -52,14 +52,28 @@ class GuruAnalysisService
             abort(404);
         }
 
-        $scoreRows = Nilai::query()
-            ->whereIn('penilaian_id', $assessments->modelKeys())
-            ->whereIn('siswa_id', $students->modelKeys())
+        $analysisStudents = $selectedStudent === null
+            ? $students
+            : $students->filter(fn (Siswa $student): bool => $student->is($selectedStudent))->values();
+        $studentIdsByAssessment = $roster['studentIdsByAssessment']->map(
+            fn (Collection $studentIds): Collection => $selectedStudent === null
+                ? $studentIds
+                : $studentIds->filter(fn (int $eligibleStudentId): bool => $eligibleStudentId === $selectedStudent->id)->values(),
+        );
+        $scoreQuery = Nilai::query()->whereIn('penilaian_id', $assessments->modelKeys());
+
+        if ($selectedStudent !== null) {
+            $scoreQuery->where('siswa_id', $selectedStudent->id);
+        } else {
+            $scoreQuery->whereIn('siswa_id', $students->modelKeys());
+        }
+
+        $scoreRows = $scoreQuery
             ->get(['id', 'siswa_id', 'penilaian_id', 'nilai'])
             ->groupBy('penilaian_id');
 
         foreach ($assessments as $assessment) {
-            $eligibleStudentIds = $roster['studentIdsByAssessment']->get($assessment->id, collect());
+            $eligibleStudentIds = $studentIdsByAssessment->get($assessment->id, collect());
             $assessment->setRelation('nilai', $scoreRows
                 ->get($assessment->id, collect())
                 ->filter(fn (Nilai $score): bool => $eligibleStudentIds->contains((int) $score->siswa_id))
@@ -67,21 +81,14 @@ class GuruAnalysisService
         }
         $allScores = $assessments
             ->flatMap(fn (Penilaian $assessment): Collection => $assessment->nilai->pluck('nilai')->map(fn ($score): float => (float) $score));
-        $studentAverages = $students
-            ->mapWithKeys(function (Siswa $classStudent) use ($assessments): array {
-                $scores = $this->studentScores($assessments, $classStudent->id);
-
-                return [$classStudent->id => $scores->isEmpty() ? null : round((float) $scores->average(), 2)];
-            });
-        $filledStudentAverages = $studentAverages->filter(fn (?float $average): bool => $average !== null);
         $goalSummaries = $this->outcomeService->summarize(
             $assignment->tujuanPembelajaran,
-            $students,
+            $analysisStudents,
             $assessments,
-            $roster['studentIdsByAssessment'],
+            $studentIdsByAssessment,
         );
 
-        $classSeries = $assessments->map(function (Penilaian $assessment) use ($assignment, $roster): array {
+        $classSeries = $selectedStudent === null ? $assessments->map(function (Penilaian $assessment) use ($assignment, $roster): array {
             $scores = $assessment->nilai->pluck('nilai')->map(fn ($score): float => (float) $score);
 
             return [
@@ -96,41 +103,57 @@ class GuruAnalysisService
                 'filledCount' => $scores->count(),
                 'eligibleStudentCount' => $roster['studentIdsByAssessment']->get($assessment->id, collect())->count(),
             ];
-        });
-        $distribution = collect([
-            ['label' => '0–59', 'minimum' => 0, 'maximum' => 59.99],
-            ['label' => '60–69', 'minimum' => 60, 'maximum' => 69.99],
-            ['label' => '70–79', 'minimum' => 70, 'maximum' => 79.99],
-            ['label' => '80–89', 'minimum' => 80, 'maximum' => 89.99],
-            ['label' => '90–100', 'minimum' => 90, 'maximum' => 100],
-        ])->map(function (array $bucket) use ($filledStudentAverages): array {
-            return [
-                'label' => $bucket['label'],
-                'value' => $filledStudentAverages
-                    ->filter(fn (float $average): bool => $average >= $bucket['minimum'] && $average <= $bucket['maximum'])
-                    ->count(),
-            ];
-        });
+        }) : collect();
+        $distribution = $this->scoreDistribution($allScores);
+
+        $studentAnalysis = $selectedStudent === null
+            ? null
+            : $this->studentAnalysis($selectedStudent, $assignment->mataPelajaran->nama, $assessments, $goalSummaries, $studentIdsByAssessment);
+        $analysisScores = $selectedStudent === null
+            ? $allScores
+            : $studentAnalysis['series']->pluck('value')->filter(fn (?float $score): bool => $score !== null)->values();
+        $distribution = $selectedStudent === null ? $distribution : $this->scoreDistribution($analysisScores);
+        $analysisStats = [
+            'average' => $analysisScores->isEmpty() ? null : round((float) $analysisScores->average(), 2),
+            'highest' => $analysisScores->isEmpty() ? null : (float) $analysisScores->max(),
+            'lowest' => $analysisScores->isEmpty() ? null : (float) $analysisScores->min(),
+            'assessmentCount' => $selectedStudent === null
+                ? $assessments->filter(fn (Penilaian $assessment): bool => $assessment->nilai->isNotEmpty())->count()
+                : $analysisScores->count(),
+            'classifiedOutcomeCount' => $goalSummaries->sum(fn (array $goal): int => $goal['categories']->filter(fn (array $category): bool => ! $category['isFormative'])->count()),
+        ];
 
         return [
             'classSeries' => $classSeries,
+            'analysisSeries' => $selectedStudent === null ? $classSeries : $studentAnalysis['series'],
             'distribution' => $distribution,
-            'classStats' => [
-                'average' => $allScores->isEmpty() ? null : round((float) $allScores->average(), 2),
-                'highest' => $allScores->isEmpty() ? null : (float) $allScores->max(),
-                'lowest' => $allScores->isEmpty() ? null : (float) $allScores->min(),
-                'classifiedOutcomeCount' => $goalSummaries->sum(fn (array $goal): int => $goal['categories']->filter(fn (array $category): bool => ! $category['isFormative'])->count()),
-                'studentCount' => $students->count(),
-                'assessmentCount' => $assessments->count(),
-            ],
-            'studentAnalysis' => $selectedStudent === null
-                ? null
-                : $this->studentAnalysis($selectedStudent, $assignment->mataPelajaran->nama, $assessments, $goalSummaries, $roster['studentIdsByAssessment']),
+            'classStats' => [...$analysisStats, 'studentCount' => $students->count()],
+            'analysisStats' => $analysisStats,
+            'studentAnalysis' => $studentAnalysis,
             'goalSummaries' => $goalSummaries,
             'students' => $students,
             'assessments' => $assessments,
             'excludedScoreCount' => $roster['excludedScoreCount'],
         ];
+    }
+
+    /** @param Collection<int, float> $scores
+     * @return Collection<int, array{label: string, value: int}>
+     */
+    private function scoreDistribution(Collection $scores): Collection
+    {
+        return collect([
+            ['label' => '0–59', 'minimum' => 0, 'maximum' => 59.99],
+            ['label' => '60–69', 'minimum' => 60, 'maximum' => 69.99],
+            ['label' => '70–79', 'minimum' => 70, 'maximum' => 79.99],
+            ['label' => '80–89', 'minimum' => 80, 'maximum' => 89.99],
+            ['label' => '90–100', 'minimum' => 90, 'maximum' => 100],
+        ])->map(fn (array $bucket): array => [
+            'label' => $bucket['label'],
+            'value' => $scores
+                ->filter(fn (float $score): bool => $score >= $bucket['minimum'] && $score <= $bucket['maximum'])
+                ->count(),
+        ]);
     }
 
     /**
@@ -208,12 +231,21 @@ class GuruAnalysisService
                     ->filter(fn (Penilaian $assessment): bool => $studentIdsByAssessment->get($assessment->id, collect())->contains($student->id))
                     ->count();
                 $scores = $assignment->penilaian
-                    ->flatMap(fn (Penilaian $assessment): Collection => $assessment->nilai
-                        ->where('siswa_id', $student->id)
-                        ->pluck('nilai')
-                        ->map(fn ($score): float => (float) $score));
-                $average = $scores->isEmpty() ? null : round((float) $scores->average(), 2);
-                $missingCount = max($participatingAssessmentCount - $scores->count(), 0);
+                    ->filter(fn (Penilaian $assessment): bool => $studentIdsByAssessment->get($assessment->id, collect())->contains($student->id))
+                    ->map(function (Penilaian $assessment) use ($student, $assignment): array {
+                        $score = $assessment->nilai->firstWhere('siswa_id', $student->id)?->nilai;
+
+                        return [
+                            'assessmentId' => $assessment->id,
+                            'date' => $assessment->tanggal,
+                            'order' => $assessment->urutan,
+                            'scope' => $assignment->id,
+                            'score' => $score,
+                        ];
+                    });
+                $filledScores = $scores->pluck('score')->filter(fn ($score): bool => $score !== null)->map(fn ($score): float => (float) $score);
+                $average = $filledScores->isEmpty() ? null : round((float) $filledScores->average(), 2);
+                $missingCount = max($participatingAssessmentCount - $filledScores->count(), 0);
                 $trend = $this->trendService->summarize($scores);
                 $reasons = collect();
                 $studentOutcomes = $outcomes->map(function (array $goal) use ($student, $studentIdsByAssessment): array {
@@ -271,7 +303,7 @@ class GuruAnalysisService
                     ]);
                 }
 
-                if ($trend['label'] === 'Menurun') {
+                if (in_array($trend['status'], ['decreasing', 'declining_after_increase'], true)) {
                     $reasons->push([
                         'label' => 'Tren nilai menurun.',
                         'guidance' => 'Periksa perkembangan nilai pada beberapa penilaian.',
@@ -285,7 +317,7 @@ class GuruAnalysisService
                     ]);
                 }
 
-                if ($reasons->isNotEmpty() && in_array($trend['label'], ['Belum ada data', 'Belum cukup data'], true)) {
+                if ($reasons->isNotEmpty() && in_array($trend['status'], ['insufficient_data', 'not_comparable'], true)) {
                     $reasons->push([
                         'label' => 'Data belum cukup untuk melihat tren.',
                         'guidance' => 'Analisis tren memerlukan sedikitnya empat nilai.',
@@ -310,9 +342,9 @@ class GuruAnalysisService
                     'reasons' => $reasons,
                     'status' => $belowThresholdCount > 0 || $incompleteOutcomeCount > 0
                         ? 'Perlu Tindak Lanjut'
-                        : ($trend['label'] === 'Menurun' ? 'Pantau Perkembangan' : 'Periksa Data'),
+                        : (in_array($trend['status'], ['decreasing', 'declining_after_increase'], true) ? 'Pantau Perkembangan' : 'Periksa Data'),
                     'severity' => ($belowThresholdCount > 0 || $incompleteOutcomeCount > 0 ? 2 : 0)
-                        + ($trend['label'] === 'Menurun' ? 1 : 0),
+                        + (in_array($trend['status'], ['decreasing', 'declining_after_increase'], true) ? 1 : 0),
                 ];
             })->filter();
         })->sortBy([
@@ -326,11 +358,18 @@ class GuruAnalysisService
             return $students->map(function (Siswa $student) use ($assignment, $rosters): array {
                 $studentIdsByAssessment = $rosters->get($assignment->id)['studentIdsByAssessment'];
                 $scores = $assignment->penilaian
-                    ->flatMap(fn (Penilaian $assessment): Collection => $studentIdsByAssessment->get($assessment->id, collect())->contains($student->id)
-                        ? $assessment->nilai
-                            ->where('siswa_id', $student->id)
-                            ->pluck('nilai')
-                        : collect());
+                    ->filter(fn (Penilaian $assessment): bool => $studentIdsByAssessment->get($assessment->id, collect())->contains($student->id))
+                    ->map(function (Penilaian $assessment) use ($student, $assignment): array {
+                        $score = $assessment->nilai->firstWhere('siswa_id', $student->id)?->nilai;
+
+                        return [
+                            'assessmentId' => $assessment->id,
+                            'date' => $assessment->tanggal,
+                            'order' => $assessment->urutan,
+                            'scope' => $assignment->id,
+                            'score' => $score,
+                        ];
+                    });
 
                 return $this->trendService->summarize($scores);
             });
@@ -349,7 +388,11 @@ class GuruAnalysisService
                 'belowTpStudentCount' => $rows->sum('belowThresholdCount'),
                 'belowCategoryCount' => $rows->sum('belowCategoryCount'),
                 'incompleteTpStudentCount' => $rows->sum('incompleteOutcomeCount'),
-                'decliningCount' => $rows->where('trend.label', 'Menurun')->pluck('student.id')->unique()->count(),
+                'decliningCount' => $rows
+                    ->filter(fn (array $row): bool => in_array($row['trend']['status'], ['decreasing', 'declining_after_increase'], true))
+                    ->pluck('student.id')
+                    ->unique()
+                    ->count(),
                 'incompleteCount' => $rows
                     ->filter(fn (array $row): bool => $row['missingCount'] > 0)
                     ->pluck('student.id')
@@ -362,7 +405,7 @@ class GuruAnalysisService
                     ->count(),
                 'excludedScoreCount' => $rosters->sum('excludedScoreCount'),
                 'insufficientTrendCount' => $studentTrendAnalyses
-                    ->filter(fn (array $trend): bool => in_array($trend['label'], ['Belum ada data', 'Belum cukup data'], true))
+                    ->filter(fn (array $trend): bool => in_array($trend['status'], ['insufficient_data', 'not_comparable'], true))
                     ->count(),
                 'trendCount' => $studentTrendAnalyses->count(),
             ],
@@ -385,11 +428,15 @@ class GuruAnalysisService
             $score = $isInRoster ? $assessment->nilai->firstWhere('siswa_id', $student->id) : null;
 
             return [
+                'assessmentId' => $assessment->id,
+                'date' => $assessment->tanggal,
+                'order' => $assessment->urutan,
+                'scope' => $assessment->pengampu_id,
                 'label' => $assessment->nama,
                 'subjectName' => $subjectName,
                 'assessmentName' => $assessment->nama,
                 'shortLabel' => 'P'.$assessment->urutan,
-                'dateLabel' => $assessment->tanggal->format('d/m'),
+                'dateLabel' => $assessment->tanggal?->format('d/m') ?? 'Tanggal tidak tersedia',
                 'detailDateLabel' => $assessment->tanggal?->locale('id')->translatedFormat('j F Y') ?? 'Tanggal tidak tersedia',
                 'valueLabel' => 'Nilai Siswa',
                 'value' => $score === null ? null : (float) $score->nilai,
@@ -398,7 +445,15 @@ class GuruAnalysisService
         });
         $scores = $series->pluck('value')->filter(fn (?float $score): bool => $score !== null)->values();
         $average = $scores->isEmpty() ? null : round((float) $scores->average(), 2);
-        $trend = $this->trendService->summarize($series->pluck('value'));
+        $trend = $this->trendService->summarize($series
+            ->filter(fn (array $point): bool => $point['inRoster'])
+            ->map(fn (array $point): array => [
+                'assessmentId' => $point['assessmentId'],
+                'date' => $point['date'],
+                'order' => $point['order'],
+                'scope' => $point['scope'],
+                'score' => $point['value'],
+            ]));
 
         return [
             'student' => $student,
@@ -421,15 +476,5 @@ class GuruAnalysisService
             }),
             'trend' => $trend,
         ];
-    }
-
-    /** @param EloquentCollection<int, Penilaian> $assessments */
-    private function studentScores(EloquentCollection $assessments, int $studentId): Collection
-    {
-        return $assessments
-            ->map(fn (Penilaian $assessment) => $assessment->nilai->firstWhere('siswa_id', $studentId)?->nilai)
-            ->filter(fn ($score): bool => $score !== null)
-            ->map(fn ($score): float => (float) $score)
-            ->values();
     }
 }

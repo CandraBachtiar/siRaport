@@ -22,7 +22,7 @@
         @elseif ($selectedAssignment === null)
             <div class="mt-6 rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center"><span class="mx-auto grid size-12 place-items-center rounded-xl bg-blue-50 text-blue-700"><x-nav-icon name="chart" /></span><h2 class="mt-4 font-bold text-slate-700">Pilih mata pelajaran dan kelas</h2><p class="mt-2 text-sm text-slate-500">Analisis akan tampil setelah konteks pembelajaran dipilih.</p></div>
         @else
-            <div class="mt-6 flex flex-col gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-5 text-blue-900 sm:flex-row sm:items-center sm:justify-between"><div><p class="text-xs font-bold uppercase tracking-[0.14em] text-blue-600">Analisis Tingkat Kelas</p><h2 class="mt-1 text-lg font-extrabold">{{ $selectedAssignment->mataPelajaran->nama }} · {{ $selectedAssignment->kelas->tingkat }} {{ $selectedAssignment->kelas->nama }}</h2><p class="mt-1 text-xs">Periode Akademik: {{ $selectedAssignment->tahunAjaran->tahun }} — Semester {{ $selectedAssignment->tahunAjaran->semester }}</p></div><span class="rounded-full bg-white/80 px-3 py-1 text-xs font-bold">Nilai tugas per penilaian</span></div>
+            <div class="mt-6 flex flex-col gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-5 text-blue-900 sm:flex-row sm:items-center sm:justify-between"><div><p class="text-xs font-bold uppercase tracking-[0.14em] text-blue-600">{{ $studentAnalysis === null ? 'Analisis Tingkat Kelas' : 'Analisis Tingkat Siswa' }}</p><h2 class="mt-1 text-lg font-extrabold">{{ $selectedAssignment->mataPelajaran->nama }} · {{ $selectedAssignment->kelas->tingkat }} {{ $selectedAssignment->kelas->nama }}</h2><p class="mt-1 text-xs">Periode Akademik: {{ $selectedAssignment->tahunAjaran->tahun }} — Semester {{ $selectedAssignment->tahunAjaran->semester }}</p></div><span class="rounded-full bg-white/80 px-3 py-1 text-xs font-bold">Nilai tugas per penilaian</span></div>
 
             @if (($excludedScoreCount ?? 0) > 0)
                 <div class="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900" role="status">
@@ -33,26 +33,30 @@
 
             <div class="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
                 @foreach ([
-                    ['label' => 'Rata-rata nilai terisi', 'value' => $classStats['average'] === null ? '—' : number_format($classStats['average'], 2, ',', '.')],
-                    ['label' => 'Nilai Tertinggi', 'value' => $classStats['highest'] === null ? '—' : number_format($classStats['highest'], 2, ',', '.')],
-                    ['label' => 'Nilai Terendah', 'value' => $classStats['lowest'] === null ? '—' : number_format($classStats['lowest'], 2, ',', '.')],
-                    ['label' => 'Penilaian terdata', 'value' => $classStats['assessmentCount']],
-                    ['label' => 'Kategori hasil TP', 'value' => $classStats['classifiedOutcomeCount']],
+                    ['label' => 'Rata-rata nilai terisi', 'value' => $analysisStats['average'] === null ? '—' : number_format($analysisStats['average'], 2, ',', '.')],
+                    ['label' => 'Nilai Tertinggi', 'value' => $analysisStats['highest'] === null ? '—' : number_format($analysisStats['highest'], 2, ',', '.')],
+                    ['label' => 'Nilai Terendah', 'value' => $analysisStats['lowest'] === null ? '—' : number_format($analysisStats['lowest'], 2, ',', '.')],
+                    ['label' => 'Penilaian terdata', 'value' => $analysisStats['assessmentCount']],
+                    ['label' => 'Kategori hasil TP', 'value' => $analysisStats['classifiedOutcomeCount']],
                 ] as $stat)
                     <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><p class="text-xs font-bold uppercase tracking-[0.12em] text-slate-400">{{ $stat['label'] }}</p><p class="mt-3 text-2xl font-extrabold text-[#102d4b]">{{ $stat['value'] }}</p></article>
                 @endforeach
             </div>
 
-            <div class="mt-6 grid gap-6 xl:grid-cols-2">
-                <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><div><h3 class="font-bold text-[#102d4b]">Rata-rata Kelas per Penilaian</h3><p class="mt-1 text-sm text-slate-500">Setiap titik adalah rata-rata nilai pada satu penilaian, bukan nilai akhir mata pelajaran. Garis diurutkan berdasarkan tanggal. Pilih nama penilaian untuk melihat nilai siswa.</p></div><x-charts.line-chart :points="$classSeries" title="Grafik rata-rata kelas per penilaian" empty-message="Belum ada nilai tersimpan untuk penilaian pada kelas dan mata pelajaran ini." class="mt-5" /></article>
-                <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><div><h3 class="font-bold text-[#102d4b]">Distribusi ringkasan nilai siswa</h3><p class="mt-1 text-sm text-slate-500">Ringkasan aritmetika nilai tugas terisi untuk pemantauan; tidak digunakan sebagai nilai akhir atau dibandingkan dengan KKM.</p></div><x-charts.bar-chart :items="$distribution" :has-data="$distribution->sum('value') > 0" title="Distribusi ringkasan nilai tugas" class="mt-5" /></article>
+            <div id="analisis-grafik" class="mt-6 grid gap-6 xl:grid-cols-2">
+                @if ($focusedAssessment !== null)
+                    <p class="text-sm font-semibold text-blue-800 xl:col-span-2" role="status">Terakhir diperiksa: {{ $focusedAssessment->nama }}</p>
+                @endif
+                <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><div><h3 class="font-bold text-[#102d4b]">{{ $studentAnalysis === null ? 'Rata-rata Kelas per Penilaian' : 'Nilai Siswa per Penilaian' }}</h3><p class="mt-1 text-sm text-slate-500">{{ $studentAnalysis === null ? 'Setiap titik adalah rata-rata nilai seluruh siswa yang memenuhi roster pada satu penilaian.' : 'Setiap titik adalah nilai penilaian siswa yang dipilih.' }} Tidak termasuk penilaian yang belum memiliki nilai.</p></div><x-charts.line-chart :points="$analysisSeries" :title="$studentAnalysis === null ? 'Grafik rata-rata kelas per penilaian' : 'Grafik nilai siswa per penilaian'" :empty-message="$studentAnalysis === null ? 'Belum ada nilai tersimpan untuk penilaian pada kelas dan mata pelajaran ini.' : 'Siswa ini belum memiliki nilai pada penilaian yang tersedia.'" class="mt-5" /></article>
+                <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><div><h3 class="font-bold text-[#102d4b]">{{ $studentAnalysis === null ? 'Distribusi nilai kelas' : 'Distribusi nilai siswa' }}</h3><p class="mt-1 text-sm text-slate-500">Distribusi memakai nilai penilaian yang terisi pada konteks aktif; nilai kosong tidak dihitung.</p></div><x-charts.bar-chart :items="$distribution" :has-data="$distribution->sum('value') > 0" :title="$studentAnalysis === null ? 'Distribusi nilai kelas' : 'Distribusi nilai siswa yang dipilih'" class="mt-5" /></article>
             </div>
 
             @if ($studentAnalysis !== null)
                 @php
                     $trendTone = match ($studentAnalysis['trend']['label']) {
-                        'Meningkat' => 'bg-emerald-50 text-emerald-700',
-                        'Menurun' => 'bg-rose-50 text-rose-700',
+                        'Meningkat', 'Meningkat setelah penurunan' => 'bg-emerald-50 text-emerald-700',
+                        'Menurun', 'Menurun setelah peningkatan' => 'bg-rose-50 text-rose-700',
+                        'Fluktuatif' => 'bg-amber-50 text-amber-700',
                         default => 'bg-slate-100 text-slate-700',
                     };
                 @endphp
@@ -90,7 +94,7 @@
                             </section>
                         @endforeach
                     </div>
-                    <div class="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.4fr)_minmax(18rem,0.6fr)]"><x-charts.line-chart :points="$studentAnalysis['series']" title="Grafik perkembangan nilai {{ $studentAnalysis['student']->nama }}" /><div class="rounded-2xl border border-blue-200 bg-blue-50 p-5 text-sm leading-6 text-blue-900"><strong class="block">Berdasarkan perkembangan nilai</strong><p class="mt-2">{{ $studentAnalysis['trend']['explanation'] }}</p>@if ($studentAnalysis['missingCount'] > 0)<p class="mt-3 font-semibold">{{ $studentAnalysis['missingCount'] }} penilaian belum memiliki nilai.</p>@endif</div></div>
+                    <div class="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.4fr)_minmax(18rem,0.6fr)]"><x-charts.line-chart :points="$studentAnalysis['series']" title="Grafik perkembangan nilai {{ $studentAnalysis['student']->nama }}" /><div class="rounded-2xl border border-blue-200 bg-blue-50 p-5 text-sm leading-6 text-blue-900"><strong class="block">Berdasarkan perkembangan nilai</strong><p class="mt-2">{{ $studentAnalysis['trend']['explanation'] }}</p><p class="mt-3">{{ $studentAnalysis['trend']['scoreCount'] }} skor valid dari {{ $studentAnalysis['trend']['assessmentCount'] }} asesmen · rata-rata {{ $studentAnalysis['trend']['average'] === null ? 'belum tersedia' : number_format($studentAnalysis['trend']['average'], 2, ',', '.') }} · perubahan awal ke terbaru {{ $studentAnalysis['trend']['change'] === null ? 'belum tersedia' : number_format($studentAnalysis['trend']['change'], 2, ',', '.') }}</p><p class="mt-2 text-xs">Analisis tren menggambarkan perubahan nilai; ketercapaian KKTP ditampilkan terpisah per TP.</p>@if ($studentAnalysis['missingCount'] > 0)<p class="mt-3 font-semibold">{{ $studentAnalysis['missingCount'] }} penilaian belum memiliki nilai.</p>@endif</div></div>
                 </article>
             @endif
         @endif

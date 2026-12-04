@@ -27,6 +27,11 @@ class Siswa extends Model
         return $this->hasMany(Nilai::class);
     }
 
+    public function deskripsiRapor(): HasMany
+    {
+        return $this->hasMany(Deskripsi::class);
+    }
+
     public function riwayatPenempatan(): HasMany
     {
         return $this->hasMany(RiwayatPenempatanSiswa::class);
